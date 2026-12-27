@@ -1570,15 +1570,21 @@ async function executeDeclareWar(
 ): Promise<CommandResult> {
   const { targetPlayer, reason, manifestText } = payload;
   if (!targetPlayer) return { events: [], error: "Missing targetPlayer" };
+  if (targetPlayer === actor.name) return { events: [], error: "Nelze vyhlásit válku vlastní říši." };
 
-  // Check for existing active war
-  const { data: existingWar } = await supabase.from("war_declarations")
-    .select("id").eq("session_id", sessionId)
-    .eq("declaring_player", actor.name).eq("target_player", targetPlayer)
-    .eq("status", "active").maybeSingle();
+  // War is bilateral; a pending peace offer is still an active conflict.
+  // A retry must not create another record or reapply stability penalties.
+  const { data: existingWars, error: existingWarError } = await supabase.from("war_declarations")
+    .select("id, declaring_player, target_player").eq("session_id", sessionId)
+    .in("declaring_player", [actor.name, targetPlayer])
+    .in("target_player", [actor.name, targetPlayer])
+    .in("status", ["active", "peace_offered"]);
+  if (existingWarError) return { events: [], error: "Nepodařilo se ověřit stav války." };
+  const existingWar = (existingWars || []).find((war: any) =>
+    war.declaring_player !== war.target_player);
 
   if (existingWar) {
-    return { events: [], error: "War already active between these players", status: 409 };
+    return { events: [], idempotent: true, sideEffects: { warId: existingWar.id, alreadyActive: true } };
   }
 
   // Phase 6 — an active alliance / defense pact / vassalage blocks the declaration.

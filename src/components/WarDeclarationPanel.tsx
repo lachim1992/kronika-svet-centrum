@@ -92,20 +92,8 @@ const WarDeclarationPanel = ({
     if (!targetPlayer) return;
     setDeclaring(true);
     try {
-      // Insert war declaration
-      const { error: insertErr } = await supabase.from("war_declarations").insert({
-        session_id: sessionId,
-        declaring_player: currentPlayerName,
-        target_player: targetPlayer,
-        manifest_text: manifestText || null,
-        declared_turn: currentTurn,
-        status: "active",
-      } as any);
-
-      if (insertErr) throw insertErr;
-
-      // Emit game event via command dispatch
-      await dispatchCommand({
+      // The command owns the war record, stability penalties and event.
+      const result = await dispatchCommand({
         sessionId,
         actor: { name: currentPlayerName },
         commandType: "DECLARE_WAR",
@@ -116,18 +104,10 @@ const WarDeclarationPanel = ({
         },
       });
 
-      // Apply stability penalty to both sides' cities
-      const allCities = cities.filter(
-        c => c.owner_player === currentPlayerName || c.owner_player === targetPlayer
-      );
-      for (const city of allCities) {
-        const penalty = city.owner_player === currentPlayerName ? -5 : -8;
-        await supabase.from("cities").update({
-          city_stability: Math.max(0, (city.city_stability || 70) + penalty),
-        }).eq("id", city.id);
-      }
+      if (!result.ok) throw new Error(result.error || "Válku se nepodařilo vyhlásit.");
 
-      toast.success(`Válka vyhlášena proti ${targetPlayer}!`);
+      if (result.sideEffects?.alreadyActive) toast.info(`Válka s ${targetPlayer} už probíhá.`);
+      else toast.success(`Válka vyhlášena proti ${targetPlayer}!`);
       setShowDeclare(false);
       setTargetPlayer("");
       setManifestText("");

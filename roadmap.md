@@ -1,5 +1,12 @@
 # Map-first square-grid roadmap
 
+## Vyhlášení války — oprava dvojího zápisu (2026-12-27)
+- [x] UI vyhlašuje válku pouze přes command-dispatch; žádný předběžný insert války ani druhá klientská sankce. Odmítnutý příkaz už nehlásí úspěch.
+- [x] Server rozpozná konflikt oběma směry i při nabídce míru; opakované vyhlášení vrací existující válku bez další sankce/události. Chyba čtení stav války nezamlčí.
+- [x] Přihlášený prohlížeč ověřil existující Player ⚔ dav.moucku v JV72AR a vyloučení Davida z nových cílů. Živá válka ani tah nebyly měněny.
+- [x] Cílené testy 19/19 prošly (včetně 12 sdílených authority testů), poslední kontrola sestavení OK. Command-dispatch nasazen, source SHA-256 5dc58df704b78342b335c95778be07a2ede4a528898bf9a43dc46a9bce3fb4e1, OPTIONS HTTP 200.
+- Frontend publikace samostatně. Historický záznam války má stability_penalty_applied=false; tato oprava jej zpětně nemění. Žádný živý herní příkaz ani tah nebyl spuštěn; nové vyhlášení ověřily izolované testy.
+
 ## Kamenná osada — skutečné město nového hráče (2026-12-27)
 - [x] DONE živá data: existující osada dav.moucku přesunuta na schválené volné pole −4, 2; šest urban parcel dle targetParcelCount(1000), sídelní parcela 7, kapacita 1440; identita a 1000 obyvatel zachovány, cizí území beze změny. Provincie má triggerem potvrzené jedno pole.
 - [x] DONE živá data: atomický převod 1 000 zlata a 1 000 stavebních bodů Player → dav.moucku, odečtené unattributed body; SQL ověřilo přesné zachování obou součtů. Jedna oprava/transakce s idempotentní událostí b665d74e-02f1-4f78-9a5f-f33bed520c67; žádný refresh ani posun tahu (23).
