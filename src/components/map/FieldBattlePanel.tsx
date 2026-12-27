@@ -22,7 +22,7 @@ export type FieldBattleView = { id: string; cells: Cell[]; units: FBUnit[]; orde
   attackerPlayer: string; mode: BattleMode; zones: { own: Cell[]; enemy: Cell[] }; reach: { x: number; y: number }[]; reachKind: "move" | "range" | null; reportRound: number; events: FBEvent[] };
 export type FieldBattleClick = { kind: "micro"; x: number; y: number; n: number; shift?: boolean } | { kind: "unit"; key: string; n: number; shift?: boolean };
 type Props = { sessionId: string; currentTurn: number; playerName: string; army: ArmyLite; armies: ArmyLite[];
-  picked: Cell[]; picking: boolean; onPicking: (on: boolean, initial: Cell[]) => void; onBattlefield: (view: FieldBattleView | null) => void; mapClick?: FieldBattleClick | null };
+  picked: Cell[]; picking: boolean; onPicking: (on: boolean, initial: Cell[]) => void; onBattlefield: (view: FieldBattleView | null) => void; mapClick?: FieldBattleClick | null; onMapInteraction?: () => void };
 
 const cellOf = (a: ArmyLite): Cell => ({ x: a.grid_x ?? a.hex_q, y: a.grid_y ?? a.hex_r });
 const typeLabel = (t: string) => UNIT_TYPE_LABELS[t] ?? t;
@@ -32,7 +32,7 @@ const TARGET_MODES: OrderKind[] = ["ATTACK", "CHARGE", "VOLLEY"];
 type Filter = "all" | "melee" | "ranged" | "cav" | "reserve";
 
 /** Field battle command panel. All rules come from _shared/fieldBattle.ts; every change goes through command-dispatch. */
-export default function FieldBattlePanel({ sessionId, currentTurn, playerName, army, armies, picked, picking, onPicking, onBattlefield, mapClick }: Props) {
+export default function FieldBattlePanel({ sessionId, currentTurn, playerName, army, armies, picked, picking, onPicking, onBattlefield, mapClick, onMapInteraction }: Props) {
   const [battle, setBattle] = useState<Battle | null>(null);
   const [finished, setFinished] = useState<Battle | null>(null);
   const [targetId, setTargetId] = useState<string | null>(null);
@@ -42,6 +42,10 @@ export default function FieldBattlePanel({ sessionId, currentTurn, playerName, a
   const [filter, setFilter] = useState<Filter>("all");
   const [activeSide, setActiveSide] = useState<Side | null>(null);
   const [hideFinished, setHideFinished] = useState(false);
+  // Keep the panel mounted: collapsing must not clear the battlefield or selection.
+  useEffect(() => {
+    if (picking || selected.length > 0 || mode) onMapInteraction?.();
+  }, [picking, selected, mode, onMapInteraction]);
   const here = cellOf(army);
   const enemies = useMemo(() => armies.filter(a => a.player_name !== army.player_name && a.soldiers > 0 && battleInRange(here, cellOf(a))), [armies, army.player_name, here.x, here.y]);
   // "*" so the panel keeps working before the meta column migration is applied.

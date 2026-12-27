@@ -1,5 +1,12 @@
 # Map-first square-grid roadmap
 
+## Mobilní bitva — mapa musí zůstat ovladatelná (2026-12-27)
+- [x] Nabídka aktivní bitvy zabírá nejvýše 45 % mapy a lze ji sbalit do malé lišty. Výběr oddílu, pohybového/útočného režimu nebo bojiště ji automaticky sbalí; komponenta zůstává připojená, takže nezmizí bojiště ani výběr. Záhlaví je dostupné i po posouvání.
+- [x] Stejná nabídka pokrývá obléhání a přesun: výběr obléhacího oddílu/přesunu uvolní mapu. V mobilní aktivní bitvě/obléhání nepředcházejí rozkazům obecné statistiky armády. Mapové lišty a globální rychlá tlačítka nekryjí otevřený mobilní detail; desktop zachovává svou nabídku.
+- [x] Přihlášený prohlížeč JV72AR 390×844: skutečná bitva Player × dav.moucku, limit výšky, sbalení na 81 px, automatické sbalení po výběru milice a volbě pohybu, zachovaný výběr/režim, dostupné záhlaví po scrollu. Přechod na 844×390 a 1280×1800 zachoval výběr a desktopovou lištu. Nebyl odeslán bitevní rozkaz ani posunut tah.
+- [x] Cílené testy mobile-battle-panel + map-read-only: 3/3 PASS; kontrola sestavení OK. Samostatný editor scénářů má ovládání v běžném toku stránky, ne přes mapu (ověřeno čtením). Serverové vyhodnocení a SQL nemají vizuální nabídku a nebyly měněny.
+- Živé obléhání, nové vyvolání/rozmístění bitvy a placený přesun nebyly spuštěny; tyto cesty byly prověřeny v kódu. Frontend zatím nezveřejněn. Prohlížeč zaznamenal existující nesouvisející HTTP 400/403 při načítání hry, bez pageerror; ověřovaná bitva se načetla.
+
 ## Vyhlášení války — oprava dvojího zápisu (2026-12-27)
 - [x] UI vyhlašuje válku pouze přes command-dispatch; žádný předběžný insert války ani druhá klientská sankce. Odmítnutý příkaz už nehlásí úspěch.
 - [x] Server rozpozná konflikt oběma směry i při nabídce míru; opakované vyhlášení vrací existující válku bez další sankce/události. Chyba čtení stav války nezamlčí.

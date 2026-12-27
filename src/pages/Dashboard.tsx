@@ -422,6 +422,7 @@ const Dashboard = () => {
       }
       bottomExtras={
         <>
+          <div className={mapDetailOpen ? "hidden md:contents" : "contents"}>
           {isMultiplayer && (
             <GameChatFAB
               sessionId={session.id}
@@ -447,6 +448,7 @@ const Dashboard = () => {
             chronicles={chronicles}
             players={players}
           />
+          </div>
           <ActionChooser open={showActionChooser} onClose={() => setShowActionChooser(false)} onAction={handleAction} />
           <FoundSettlementDialog
             open={showFoundDialog}
@@ -608,7 +610,7 @@ const Dashboard = () => {
       )}
       </div>
       {myRole === "admin" && createPortal(
-        <Button size="sm" variant="secondary" className="fixed bottom-20 left-4 z-[80] shadow-lg" onClick={() => navigate(`/game/${session.id}/editor`)}>
+        <Button size="sm" variant="secondary" className={`fixed bottom-20 left-4 z-[80] shadow-lg ${mapDetailOpen ? "hidden md:inline-flex" : ""}`} onClick={() => navigate(`/game/${session.id}/editor`)}>
           ★ Editor hry
         </Button>,
         document.body,

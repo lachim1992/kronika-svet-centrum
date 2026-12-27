@@ -478,7 +478,11 @@ export default function IsometricSquareMap({ sessionId, playerName, currentTurn 
   const [regionDraft, setRegionDraft] = useState("");
   const [treasury, setTreasury] = useState({ gold: 0, production: 0 });
   const [selectedArmyId, setSelectedArmyId] = useState<string | null>(null);
+  const [armyPanelCollapsed, setArmyPanelCollapsed] = useState(false);
+  const collapseArmyPanelForMap = useCallback(() => setArmyPanelCollapsed(true), []);
+  useEffect(() => { setArmyPanelCollapsed(false); }, [selectedArmyId]);
   const [armyMoveMode, setArmyMoveMode] = useState(false);
+  useEffect(() => { if (armyMoveMode) setArmyPanelCollapsed(true); }, [armyMoveMode]);
   const [armyWaypoints, setArmyWaypoints] = useState<Micro[]>([]);
   const armyMoveTarget = armyWaypoints.length ? armyWaypoints[armyWaypoints.length - 1] : null;
   const setArmyMoveTarget = useCallback((m: Micro | null) => setArmyWaypoints(prev => m ? [...prev, m] : prev.slice(0, -1)), []);
@@ -1070,6 +1074,7 @@ export default function IsometricSquareMap({ sessionId, playerName, currentTurn 
   const fieldBattleStacks = useMemo(() => new Set((fieldBattle?.units ?? []).filter(u => u.x !== null).map(u => u.stackId)), [fieldBattle]);
   const onBattlePicking = useCallback((on: boolean, initial: { x: number; y: number }[]) => { setBattlePicking(on); setBattlePicked(initial); }, []);
   const [siegeUnitKey, setSiegeUnitKey] = useState<string | null>(null);
+  useEffect(() => { if (siegeUnitKey) setArmyPanelCollapsed(true); }, [siegeUnitKey]);
   const [siegeMapOrder, setSiegeMapOrder] = useState<{ unitKey: string; target: any; n: number } | null>(null);
   useEffect(() => { setSiegeUnitKey(null); }, [selectedArmyId]);
   // All active sieges + this turn's orders: squads stand in front of their wall (with a ram) or inside a breached city.
@@ -2521,7 +2526,7 @@ export default function IsometricSquareMap({ sessionId, playerName, currentTurn 
 
       </svg>
 
-      <div className={`map-floating-control absolute right-3 z-50 flex items-center gap-1 p-1 ${isMobile ? (selected ? "bottom-[66vh]" : "bottom-20") : "bottom-4"}`}>
+      <div className={`map-floating-control absolute right-3 z-50 flex items-center gap-1 p-1 ${isMobile ? (selectedArmy && !armyPanelCollapsed ? "hidden" : selected ? "bottom-[66vh]" : "bottom-20") : "bottom-4"}`}>
         <Button size="icon" variant="ghost" aria-label="Oddálit" onClick={() => zoomBy(1 / 1.3)}><Minus className="h-4 w-4" /></Button>
         <Button size="icon" variant="ghost" aria-label="Celá mapa" onClick={home}><Home className="h-4 w-4" /></Button>
         <Button size="icon" variant="ghost" aria-label="Přiblížit" onClick={() => zoomBy(1.3)}><Plus className="h-4 w-4" /></Button>
@@ -2995,8 +3000,17 @@ export default function IsometricSquareMap({ sessionId, playerName, currentTurn 
         </section>}
       </MapDetailWindow>}
 
-      {selectedArmy && <aside className={`map-tile-detail absolute z-40 overflow-y-auto border-primary/20 bg-background/95 shadow-2xl backdrop-blur-xl ${isMobile ? "inset-x-0 bottom-0 max-h-[64vh] rounded-t-2xl border-t p-4" : "bottom-0 right-0 top-0 w-[380px] border-l p-5"}`}>
+      {selectedArmy && <aside aria-label="Ovládání armády" className={`map-tile-detail absolute z-40 overflow-y-auto overscroll-contain border-primary/20 bg-background/95 shadow-2xl backdrop-blur-xl ${isMobile ? `inset-x-0 bottom-0 rounded-t-2xl border-t p-3 ${armyPanelCollapsed ? "max-h-[96px]" : fieldBattle || battlePicking || siegeView || armyMoveMode ? "max-h-[45%]" : "max-h-[64vh]"}` : "bottom-0 right-0 top-0 w-[380px] border-l p-5"}`}>
+        <div className={isMobile ? "sticky -top-3 z-10 -mx-3 -mt-3 bg-background/95 p-3" : ""}>
         <Button size="icon" variant="ghost" className="absolute right-3 top-3" aria-label="Zavřít detail armády" onClick={() => { setSelectedArmyId(null); onDetailOpenChange?.(false); }}><X className="h-4 w-4"/></Button>
+        {isMobile && <Button variant="ghost" className="min-h-11 w-[calc(100%-44px)] justify-between gap-2 px-1 text-left" aria-expanded={!armyPanelCollapsed} aria-controls="army-panel-content"
+          onClick={() => setArmyPanelCollapsed(v => !v)}>
+          <span className="min-w-0 truncate">{fieldBattle ? `Bitva · ${fieldBattle.selectedKeys.length} vybraných` : selectedArmy.name}</span>
+          <span className="shrink-0 text-xs">{armyPanelCollapsed ? "Otevřít ovládání" : "Uvolnit mapu"}</span>
+        </Button>}
+        </div>
+        <div id="army-panel-content" hidden={isMobile && armyPanelCollapsed}>
+        <div hidden={isMobile && !!(fieldBattle || siegeView)}>
         <div className="pr-10">
           <p className="text-[10px] font-semibold uppercase text-primary">Armáda</p>
           <h2 className="mt-1 font-display text-xl">{selectedArmy.name}</h2>
@@ -3039,12 +3053,14 @@ export default function IsometricSquareMap({ sessionId, playerName, currentTurn 
                   </div>
                 </div>}
         </div>}
+        </div>
         {(selectedArmy.player_name === playerName || (selectedArmy as any).controller_player === playerName) &&
           <SiegePanel sessionId={sessionId} currentTurn={currentTurn} playerName={playerName} army={selectedArmy} cities={cities} armies={armies}
             selectedUnitKey={siegeUnitKey} onSelectUnit={setSiegeUnitKey} onSiegeChange={setSiegeView} mapOrder={siegeMapOrder} />}
         {(selectedArmy.player_name === playerName || (selectedArmy as any).controller_player === playerName) &&
           <FieldBattlePanel key={selectedArmy.id} sessionId={sessionId} currentTurn={currentTurn} playerName={playerName} army={selectedArmy} armies={armies}
-            picked={battlePicked} picking={battlePicking} onPicking={onBattlePicking} onBattlefield={setFieldBattle} mapClick={fieldBattleClick} />}
+            picked={battlePicked} picking={battlePicking} onPicking={onBattlePicking} onBattlefield={setFieldBattle} mapClick={fieldBattleClick}
+            onMapInteraction={isMobile ? collapseArmyPanelForMap : undefined} />}
         {selectedArmyStack.length > 1 && <div className="mt-4">
           <h3 className="text-sm">Na stejném poli ({selectedArmyStack.length})</h3>
           <div className="mt-2 space-y-1">
@@ -3057,6 +3073,7 @@ export default function IsometricSquareMap({ sessionId, playerName, currentTurn 
             ))}
           </div>
         </div>}
+        </div>
       </aside>}
       <BuildingDetailSheet sessionId={sessionId} currentTurn={currentTurn} playerName={playerName}
         isOwner={selectedCity ? selectedCity.owner_player === playerName : true}
