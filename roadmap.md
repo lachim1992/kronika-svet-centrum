@@ -1,14 +1,14 @@
 # Map-first square-grid roadmap
 
 ## Kamenná osada — skutečné město nového hráče (2026-12-27)
-- [ ] Přesunout existující osadu dav.moucku na schválené volné pole −4, 2 a přidělit jí skutečné městské parcely; zachovat identitu města a populaci, nesahat na cizí území.
-- [ ] Atomicky převést 1 000 zlata a 1 000 stavebních bodů z rezerv Player do dav.moucku se zachováním součtů a materiálového složení.
-- [ ] Doplnit běžný městský uzel a stavební zázemí ze stávajících kontraktů; ověřit v mapě a ověřit oprávnění vlastníka bez zkušební placené stavby.
+- [x] DONE živá data: existující osada dav.moucku přesunuta na schválené volné pole −4, 2; šest urban parcel dle targetParcelCount(1000), sídelní parcela 7, kapacita 1440; identita a 1000 obyvatel zachovány, cizí území beze změny. Provincie má triggerem potvrzené jedno pole.
+- [x] DONE živá data: atomický převod 1 000 zlata a 1 000 stavebních bodů Player → dav.moucku, odečtené unattributed body; SQL ověřilo přesné zachování obou součtů. Jedna oprava/transakce s idempotentní událostí b665d74e-02f1-4f78-9a5f-f33bed520c67; žádný refresh ani posun tahu (23).
+- [x] DONE živá data: standardní sídelní uzel, hlavní město, pět základních osadních struktur dle starterBundle/starterEffects; bez starter_reserve a nových fyzických zásob. Přihlášený prohlížeč jako dav.moucku ověřil městskou vrstvu bez fallback značky, vlastní urban parcelu a povolené tlačítko stavby Sýpky. Placený command nebyl spuštěn; ekonomický report vznikne až běžným uzavřením tahu.
 
 ## Kamenná osada — viditelnost na mapě (2026-12-27)
 - [x] DONE kód: osady bez fyzických parcel mají značku v uložené poloze; mapa nic nezabírá ani negeneruje. Změny seznamu měst obnoví mapová data bez posunu tahu.
 - [x] Ověřeno: přihlášený náhled JV72AR, značka Kamenna osada se skutečně vykreslí a je viditelná v otevřené mapě; 2/2 map-read-only testy prošly, kontrola sestavení 2026-12-27T02:42:14Z OK. Frontend zatím nezveřejněn.
-- [ ] BLOCKED mimo opravu zobrazení: starší průvodce založil osadu na výchozím 0,0 bez parcel, na poli hráče Player. Skutečný start dav.moucku vyžaduje schválené umístění a kanonické založení; tato oprava nepřesouvá město ani nepřiděluje území/populaci/prostředky.
+- [x] Historický chybný start Kamenné osady na 0,0 opraven výše schválenou cílenou transakcí. Starší průvodce pro další nově připojené hráče zůstává samostatná mezera; obecný onboarding tímto zásahem přepsán nebyl.
 
 ## Regionální venkovská ekonomika — etapa 3: účinek vesnic (2026-11-22)
 - [x] DONE kód: jediný ekonomický účinek vesnice = odvoz po stezce (footpath, sousední pole města bez vlastní dokončené cesty) v jejím makropoli: 25 % → 40/55/70 % (úroveň 1/2/3). Jen FREIGHT recepty, jen stejný vlastník, max 1, vždy pod cestou. 'no_road' zůstává 0 (blokované zůstává blokované), cesta/lokální 1. Efekt jde přes economyAdapter → parcelProducers → goodsEconomy (žádná paralelní cesta); nic se nemintuje, žádná nová práce ani lidé, jeden efekt na parcelu.
