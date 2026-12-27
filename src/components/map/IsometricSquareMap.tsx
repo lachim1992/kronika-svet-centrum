@@ -1,4 +1,3 @@
-import sprHill from "@/assets/map/spr-hill.png";
 import sprMountain from "@/assets/map/spr-mountain.png";
 import texGrass from "@/assets/map/tex-grass.jpg";
 import texRock from "@/assets/map/tex-rock.jpg";
@@ -329,6 +328,7 @@ const SUB_BIOME_LABEL: Record<string, string> = {
 
 const PEAK_TILES = new Set(["mountains", "mountain", "hills", "tundra"]);
 const MOUNTAIN_SUBS = new Set(["steep_slope", "crag", "mountain_shelf", "cliff_edge"]);
+const HILL_SUBS = new Set(["hillock", "terrace", "saddle", "gravel_rise", "rocky_patch", "ridge_woods"]);
 const SUB_BIOME_COLOR: Record<string, string> = {
   fertile_flat: "var(--map-plains)", grassland: "var(--map-plains)", dry_flat: "var(--map-desert)",
   hillock: "var(--map-hills)", terrace: "var(--map-hills)", saddle: "var(--map-hills)",
@@ -1212,6 +1212,9 @@ export default function IsometricSquareMap({ sessionId, playerName, currentTurn 
             baseColor: tint,
             tint,
             tintAlpha: polishedTerrainTintAlpha(parcel.subBiome, variation.tintDelta),
+            relief: !hasFootprint && subTex !== texWater && subTex !== texSand
+              && (HILL_SUBS.has(parcel.subBiome) || tile.biome_family === "hills")
+              ? (HILL_SUBS.has(parcel.subBiome) ? .9 : .48) * variation.scale : undefined,
           });
           if (hasFootprint || roadSubs.has(`${parcel.parcelX}:${parcel.parcelY}`)) return;
           const [cx, cy] = P((parcel.parcelX + .5) / TILE_PARCEL_COLS, (parcel.parcelY + .5) / TILE_PARCEL_ROWS);
@@ -1233,13 +1236,6 @@ export default function IsometricSquareMap({ sessionId, playerName, currentTurn 
             });
             return;
           }
-          const rocky = MOUNTAIN_SUBS.has(parcel.subBiome) || (texture === texRock && parcel.parcelX % 2 === 0 && parcel.parcelY % 2 === 0);
-          if (!rocky || ["desert", "sea"].includes(tile.biome_family) || subTex === texSand || subTex === texWater) return;
-          const w = 13 * variation.scale;
-          sprites.push({
-            href: sprHill, x: cx - w / 2 + variation.offsetX * .5, y: cy - w * .55 + variation.offsetY * .5, w, h: w * .75,
-            shadow: { dx: .5, dy: -.3, rx: w * .3, ry: w * .08, color: "var(--map-marker-edge)", opacity: .2 },
-          });
         });
       });
       rasterizeTerrain(quads, sprites, TILE_SIZE * .6, 3, 1024, controller.signal).then(result => {

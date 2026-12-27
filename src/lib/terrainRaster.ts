@@ -8,6 +8,8 @@ export interface TerrainQuad {
   baseColor?: string;
   tint?: string;
   tintAlpha?: number;
+  /** Low, continuous ground relief, clipped to the existing micro-square. */
+  relief?: number;
 }
 export interface TerrainSprite {
   href: string; x: number; y: number; w: number; h: number;
@@ -160,6 +162,30 @@ export async function rasterizeTerrain(
         ctx.fill();
       });
       ctx.globalAlpha = 1;
+      items.quads.forEach(quad => {
+        if (!quad.relief) return;
+        const xs = quad.pts.map(point => point[0]), ys = quad.pts.map(point => point[1]);
+        const left = Math.min(...xs), right = Math.max(...xs);
+        const top = Math.min(...ys), bottom = Math.max(...ys);
+        const width = right - left, height = bottom - top;
+        ctx.save();
+        path(quad); ctx.clip();
+        // A broad lit shoulder and shaded downslope cover the parcel, rather than
+        // dropping a freestanding rock icon (and its detached shadow) in its centre.
+        ctx.translate((left + right) / 2, (top + bottom) / 2);
+        ctx.scale(width / 2, height / 2);
+        const shoulder = ctx.createRadialGradient(-.3, -.32, .05, -.1, -.12, 1.25);
+        shoulder.addColorStop(0, `rgba(238,231,186,${quad.relief * .34})`);
+        shoulder.addColorStop(.5, `rgba(218,221,165,${quad.relief * .13})`);
+        shoulder.addColorStop(1, 'rgba(218,221,165,0)');
+        ctx.fillStyle = shoulder; ctx.fillRect(-1, -1, 2, 2);
+        const slope = ctx.createRadialGradient(.38, .44, .08, .25, .36, 1.15);
+        slope.addColorStop(0, `rgba(43,58,32,${quad.relief * .32})`);
+        slope.addColorStop(.55, `rgba(56,67,38,${quad.relief * .12})`);
+        slope.addColorStop(1, 'rgba(56,67,38,0)');
+        ctx.fillStyle = slope; ctx.fillRect(-1, -1, 2, 2);
+        ctx.restore();
+      });
       items.sprites.forEach(sprite => {
         if (sprite.shadow) {
           ctx.save();
