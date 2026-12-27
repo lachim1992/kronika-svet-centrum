@@ -375,6 +375,7 @@ const Dashboard = () => {
           backgroundMode={activeTab !== "worldmap" && !mapDetailOpen}
           onDetailOpenChange={setMapDetailOpen}
           resetSignal={mapResetSignal}
+          citiesVersion={cities.map(city => `${city.id}:${city.grid_x}:${city.grid_y}:${city.province_q}:${city.province_r}`).join("|")}
         />
       }
       header={

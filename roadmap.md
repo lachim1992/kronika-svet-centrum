@@ -1,5 +1,10 @@
 # Map-first square-grid roadmap
 
+## Kamenná osada — viditelnost na mapě (2026-12-27)
+- [x] DONE kód: osady bez fyzických parcel mají značku v uložené poloze; mapa nic nezabírá ani negeneruje. Změny seznamu měst obnoví mapová data bez posunu tahu.
+- [x] Ověřeno: přihlášený náhled JV72AR, značka Kamenna osada se skutečně vykreslí a je viditelná v otevřené mapě; 2/2 map-read-only testy prošly, kontrola sestavení 2026-12-27T02:42:14Z OK. Frontend zatím nezveřejněn.
+- [ ] BLOCKED mimo opravu zobrazení: starší průvodce založil osadu na výchozím 0,0 bez parcel, na poli hráče Player. Skutečný start dav.moucku vyžaduje schválené umístění a kanonické založení; tato oprava nepřesouvá město ani nepřiděluje území/populaci/prostředky.
+
 ## Regionální venkovská ekonomika — etapa 3: účinek vesnic (2026-11-22)
 - [x] DONE kód: jediný ekonomický účinek vesnice = odvoz po stezce (footpath, sousední pole města bez vlastní dokončené cesty) v jejím makropoli: 25 % → 40/55/70 % (úroveň 1/2/3). Jen FREIGHT recepty, jen stejný vlastník, max 1, vždy pod cestou. 'no_road' zůstává 0 (blokované zůstává blokované), cesta/lokální 1. Efekt jde přes economyAdapter → parcelProducers → goodsEconomy (žádná paralelní cesta); nic se nemintuje, žádná nová práce ani lidé, jeden efekt na parcelu.
 - [x] DONE kód: UPGRADE_RURAL_SETTLEMENT + RPC `upgrade_rural_settlement` (additivně v NEAPLIKOVANÉ migraci 20261122170000; cena 40/80 vázaná v SQL, vlastník/tah/resolving_turn, krok +1, max 3, jeden debit gold_reserve, idempotence command_id přes `rural_settlement_upgrades`).

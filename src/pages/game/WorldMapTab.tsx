@@ -20,9 +20,10 @@ interface Props {
   backgroundMode?: boolean;
   onDetailOpenChange?: (open: boolean) => void;
   resetSignal?: number;
+  citiesVersion?: string;
 }
 
-const WorldMapTab = ({ sessionId, currentPlayerName, myRole, worldName, currentTurn, onCityClick, gridKind = "hex6", backgroundMode = false, onDetailOpenChange, resetSignal = 0 }: Props) => {
+const WorldMapTab = ({ sessionId, currentPlayerName, myRole, worldName, currentTurn, onCityClick, gridKind = "hex6", backgroundMode = false, onDetailOpenChange, resetSignal = 0, citiesVersion = "" }: Props) => {
   const isMobile = useIsMobile();
   const [view3d, setView3d] = useState(false);
 
@@ -41,6 +42,7 @@ const WorldMapTab = ({ sessionId, currentPlayerName, myRole, worldName, currentT
         gridKind={gridKind}
         onDetailOpenChange={onDetailOpenChange}
         resetSignal={resetSignal}
+        citiesVersion={citiesVersion}
       />
       )}
 

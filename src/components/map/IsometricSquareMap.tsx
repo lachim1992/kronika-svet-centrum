@@ -216,6 +216,7 @@ interface Props {
   gridKind?: "hex6" | "square4";
   onDetailOpenChange?: (open: boolean) => void;
   resetSignal?: number;
+  citiesVersion?: string;
 }
 
 type Tile = { id: string; q: number; r: number; grid_x: number | null; grid_y: number | null; province_id: string | null; biome_family: string; owner_player: string | null; mean_height: number | null; is_passable: boolean; has_river: boolean | null; river_direction: string | null; coastal: boolean | null };
@@ -429,7 +430,7 @@ const SiegeCampProp = ({ variant, banner }: { variant: number; banner: string })
   </g>;
 };
 
-export default function IsometricSquareMap({ sessionId, playerName, currentTurn = 1, onCityClick, gridKind = "hex6", onDetailOpenChange, resetSignal = 0 }: Props) {
+export default function IsometricSquareMap({ sessionId, playerName, currentTurn = 1, onCityClick, gridKind = "hex6", onDetailOpenChange, resetSignal = 0, citiesVersion = "" }: Props) {
   const isMobile = useIsMobile();
   const viewportRef = useRef<HTMLDivElement>(null);
   const worldTransformRef = useRef<SVGGElement>(null);
@@ -621,7 +622,7 @@ export default function IsometricSquareMap({ sessionId, playerName, currentTurn 
     setHexPopulation((hexPopulationRes.data || []) as HexPopulation[]);
 
     setTreasury({ gold: Number(realmRes.data?.gold_reserve || 0), production: Number(realmRes.data?.production_reserve || 0) });
-  }, [sessionId, playerName, currentTurn]);
+  }, [sessionId, playerName, currentTurn, citiesVersion]);
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
@@ -2267,6 +2268,9 @@ export default function IsometricSquareMap({ sessionId, playerName, currentTurn 
           {cities.map(city => {
             const cell = cityCellOf(city); const point = at(cell.a, cell.b);
             const own = city.owner_player === playerName;
+            // Legacy/onboarding cities have no physical footprint. Keep their recorded
+            // location visible, without claiming land or generating parcels on map mount.
+            const needsMarker = !cityParcels.some(parcel => parcel.city_id === city.id && parcel.claim_kind !== "worked");
             if (cityLayerCityId === city.id) return null;
             // Sit the silhouette on the seat parcel so founding position is visible.
             const seat = city.founded_parcel_index;
@@ -2286,7 +2290,12 @@ export default function IsometricSquareMap({ sessionId, playerName, currentTurn 
             };
             return <g key={city.id} data-map-city={city.id} role="button" aria-label={`Vstoupit do města ${city.name}`} tabIndex={0} transform={`translate(${point.x + seatOffset.x},${point.y + seatOffset.y - 16})`} className="cursor-pointer" pointerEvents={roadDraft.length > 0 ? "none" : "auto"} onClick={(event) => { event.stopPropagation(); if (event.detail < 2 || dragRef.current?.moved) return; openCityLayer(); }} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openCityLayer(); } }}>
               <title>{city.name}</title>
-              {showLabels && (zoom >= LABEL_ZOOM || own || cityLayerCityId === city.id) && (() => {
+              {needsMarker && <g data-city-fallback-marker>
+                <ellipse cx="0" cy="16" rx="19" ry="7" fill="var(--map-marker)" stroke={own ? "var(--map-city-own)" : "var(--map-city-rival)"} strokeWidth="1.5" />
+                <image href={spriteHamlet} x="-24" y="-24" width="48" height="48" pointerEvents="none" />
+                {city.grid_x === null || city.grid_y === null ? <title>Osada bez vyměřených parcel · uložená poloha {cell.a}, {cell.b}</title> : null}
+              </g>}
+              {showLabels && (needsMarker || zoom >= LABEL_ZOOM || own || cityLayerCityId === city.id) && (() => {
                 const labelScale = Math.max(.5, Math.min(1.25, 1 / zoom));
                 const half = Math.max(20, city.name.length * 2.7);
                 return <g transform={`translate(0,26) scale(${labelScale})`} pointerEvents="none">
