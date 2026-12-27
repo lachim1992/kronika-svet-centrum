@@ -1,5 +1,10 @@
 # Map-first square-grid roadmap
 
+## Kamenná osada — skutečné město nového hráče (2026-12-27)
+- [ ] Přesunout existující osadu dav.moucku na schválené volné pole −4, 2 a přidělit jí skutečné městské parcely; zachovat identitu města a populaci, nesahat na cizí území.
+- [ ] Atomicky převést 1 000 zlata a 1 000 stavebních bodů z rezerv Player do dav.moucku se zachováním součtů a materiálového složení.
+- [ ] Doplnit běžný městský uzel a stavební zázemí ze stávajících kontraktů; ověřit v mapě a ověřit oprávnění vlastníka bez zkušební placené stavby.
+
 ## Kamenná osada — viditelnost na mapě (2026-12-27)
 - [x] DONE kód: osady bez fyzických parcel mají značku v uložené poloze; mapa nic nezabírá ani negeneruje. Změny seznamu měst obnoví mapová data bez posunu tahu.
 - [x] Ověřeno: přihlášený náhled JV72AR, značka Kamenna osada se skutečně vykreslí a je viditelná v otevřené mapě; 2/2 map-read-only testy prošly, kontrola sestavení 2026-12-27T02:42:14Z OK. Frontend zatím nezveřejněn.
