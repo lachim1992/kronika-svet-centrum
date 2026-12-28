@@ -135,8 +135,8 @@ export default function MapEditorPanels({ editor, sessionId, worldName, currentT
       <span className="rounded bg-destructive px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-destructive-foreground">Živá hra</span>
       <span data-editor-count>Změn: {count}</span>
       <div className="ml-auto flex flex-wrap items-center gap-1">
-        <Button size="sm" variant="ghost" disabled={!editor.canUndo} onClick={editor.undo} aria-label="Zpět"><Undo2 className="h-4 w-4 md:mr-1" /><span className="hidden md:inline">Zpět</span></Button>
-        <Button size="sm" variant="ghost" disabled={!editor.canRedo} onClick={editor.redo} aria-label="Znovu"><Redo2 className="h-4 w-4 md:mr-1" /><span className="hidden md:inline">Znovu</span></Button>
+        <Button size="sm" variant="ghost" disabled={!editor.canUndo || !!editor.busy} onClick={editor.undo} aria-label="Zpět"><Undo2 className="h-4 w-4 md:mr-1" /><span className="hidden md:inline">Zpět</span></Button>
+        <Button size="sm" variant="ghost" disabled={!editor.canRedo || !!editor.busy} onClick={editor.redo} aria-label="Znovu"><Redo2 className="h-4 w-4 md:mr-1" /><span className="hidden md:inline">Znovu</span></Button>
         <Button size="sm" variant="outline" disabled={!count || !!editor.busy} onClick={editor.preview}>{editor.busy === "preview" && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}Ověřit</Button>
         <Button size="sm" disabled={!count || !!editor.busy || !editor.review?.ok || !editor.review?.stateToken} onClick={editor.apply}>{editor.busy === "apply" && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}Použít</Button>
         <Button size="sm" variant="ghost" asChild className="hidden lg:inline-flex"><Link to={`/game/${sessionId}/editor/legacy`}>Původní editor</Link></Button>

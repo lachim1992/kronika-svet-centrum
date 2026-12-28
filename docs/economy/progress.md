@@ -213,3 +213,9 @@ Fyzická spotřeba železa pro stavby přes capex kontrakt goodsEconomy (iron ja
 - Live: deployed compute-trade-flows, process-turn, refresh-economy, neutral-city-investments from this commit. Orphaned guard set to `failed` (resumable) once, then commit-turn re-run once: JV72O7 is at turn 3, 17/17 realms settled, guard `completed`, no failures.
 - Remaining gap: commit-turn leaves the guard `running` when its worker is killed (needs a controlled stale-guard recovery path); `compute-economy-flow`, `preview-economy`, `ai-faction-turn` still load the whole ledger.
 - Next task: add a server-side stale `running` guard recovery (creator/admin RPC) with a test.
+
+## 2026-12-28 — On-map editor Block 1
+- Full delivery/evidence/limits: `docs/operations/map-editor-block1.md`. UI drafts urban template buildings and physical roads; only an explicit admin atomic batch writes them. No economic solver/formula changed.
+- `_shared/roadPlan.ts` is extracted from BUILD_ROAD_PATH and shared with editor planning. New completed roads become canonical `road_projects`/`road_segments`; canonical trade is recomputed only by the normal chain/turn. Rural extraction editor operations are explicitly blocked pending survey/deposit support.
+- Actual tests: 87 passed (27 editor rules, 9 PGlite SQL integration, 4 real edge handler, 47 existing targeted). Platform build OK. Browser fixture save/refetch/reload and mobile; live JV72O7 open/close and resolving-turn rejection only. No live game mutations or next-turn execution.
+- Applied editor migrations 0067/0068; deployed editor-apply and command-dispatch. Frontend not published. Remaining: hosted isolated session full save/reload/next-turn acceptance. Precise next editor task: isolated test-world support so acceptance can exercise the canonical turn without touching a live session.

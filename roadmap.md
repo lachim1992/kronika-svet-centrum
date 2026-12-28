@@ -717,11 +717,13 @@ Plán: `.lovable/plan/atlas.md` (původní `.lovable/plan.md` obnoven z 166e9b1d
 - [ ] Nasazení po testech: migrace → command-dispatch, process-turn, refresh-economy, neutral-city-investments
 
 ## Editor přímo na mapě — Blok 1 (2026-12-28)
-- [x] Kód: editor nad stejnou izometrickou mapou, paleta, inspektor, návrh a historie tahů štětce, stavby města a cesty.
-- [x] Kód: sdílený fyzický plán cesty pro editor i BUILD_ROAD_PATH; pravidla šablon pro stavby.
-- [x] Kód: editor-apply s JWT/admin kontrolou, ověření návrhu, verze načteného stavu a atomický SQL plán s auditem/idempotencí.
-- [x] Pravidla: 73 cílených testů prošlo (26 editor + 47 existující kontroly).
-- [ ] Ověření prohlížečem, včetně mobilu; doplnění integračních testů SQL.
-- [ ] BLOCKED: nová migrace a nasazení editor-apply — databáze neodpovídala, nyní se obnovuje. Nezasahovat do her při ověřování.
-- [ ] BLOCKED: skutečný uložit/obnovit cyklus v izolované testovací hře, testy C/E atomického uložení.
-- [ ] Bloky 2–4 nejsou součástí tohoto zásahu.
+- [x] Editor nad stejnou izometrickou mapou, paleta/inspektor, návrh a historie tahů štětce, podporované městské stavby a cesty.
+- [x] Náhled a atomické uložení: JWT/admin role, verze čteného stavu, zámek tahu a dat, idempotence a audit.
+- [x] Migrace 0067/0068 aplikované; editor-apply a command-dispatch nasazené. Žádná herní data při ověřování změněna.
+- [x] 87 cílených testů: 27 čistých pravidel editoru, 9 izolovaných SQL integračních, 4 skutečného handleru, 47 existujících kontrol.
+- [x] Prohlížeč: A/B, návrh stavby/cesty, mobilní sbalení a uložit/načíst na nezávislých síťových testovacích datech. SQL atomické uložení ověřeno odděleně v PGlite.
+- [x] Živá JV72O7: otevření/zavření a přímý odkaz, kamera, zákaz zápisu při resolving_turn=4; editor_batches zůstává prázdná.
+- [ ] NEOVĚŘENO: celý propojený uložit/refresh průchod na hostované izolované session. V živých hrách se testovací stavby ani cesty nekupovaly/neumisťovaly.
+- [ ] NEOVĚŘENO: reálný dopad nové stavby/cesty po dalším tahu (test nesmí posunout živou hru).
+- [ ] Mimo Blok 1: voda/makroterén, vesnice/ložiska, předvolby, armády, kopie světa a vlastní obsah (Bloky 2–4).
+- [ ] Otevřeno mimo tento zásah: JV72O7 má current_turn=3, resolving_turn=4; editor zámek správně respektuje, neobnovoval jej.

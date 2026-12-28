@@ -2157,7 +2157,10 @@ export default function IsometricSquareMap({ sessionId, playerName, currentTurn 
         if (shouldSettle) updateCamera(cameraRef.current, "now");
       }}
       >
-      <svg className="h-full w-full">
+      <svg className="h-full w-full" onKeyDownCapture={event => {
+        // Game sprites keep their keyboard actions outside editing; in editing they cannot issue an order.
+        if (editorActive && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); event.stopPropagation(); }
+      }}>
         <defs>
           <pattern id="iso-city-paving" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="matrix(1 .5 -1 .5 0 0)">
             <rect width="4" height="4" fill="var(--map-city-paving)" />

@@ -156,12 +156,12 @@ export function useMapEditor(o: Options) {
   const pointerDown = useCallback((m: Micro, e: { pointerId: number; button: number; clientX: number; clientY: number; altKey: boolean }) => {
     pointers.current.add(e.pointerId);
     if (pointers.current.size > 1) { cancelGesture(); return; } // second finger: the gesture becomes a pinch
-    if (e.button !== 0 || spaceHeld) return;
+    if (e.button !== 0 || spaceHeld || busy) return;
     if (tool === "brush" && e.altKey) { const s = effectiveSubBiome(m); if (s && !paintReason(s, s)) setBrush(s); return; }
     gesture.current = { startX: e.clientX, startY: e.clientY, moved: false, last: microKey(m), micros: new Map(), traceBefore: roadTrace };
     if (tool === "brush") { brushMicros(m, brushSize).forEach(b => gesture.current!.micros.set(microKey(b), b)); setStroke([...gesture.current.micros.values()]); }
     if (tool === "road") extendRoad(m);
-  }, [tool, spaceHeld, brushSize, roadTrace, effectiveSubBiome, extendRoad, cancelGesture]);
+  }, [tool, spaceHeld, brushSize, roadTrace, effectiveSubBiome, extendRoad, cancelGesture, busy]);
 
   const pointerMove = useCallback((m: Micro, e: { clientX: number; clientY: number; buttons: number }) => {
     setHover(h => (h && h.x === m.x && h.y === m.y ? h : m));
@@ -192,7 +192,7 @@ export function useMapEditor(o: Options) {
   useEffect(() => {
     if (!o.active) return;
     const down = (e: KeyboardEvent) => {
-      if (isTyping(e.target)) return;
+      if (isTyping(e.target) || busy) return;
       if (e.code === "Space") { setSpaceHeld(true); e.preventDefault(); return; }
       if (e.key === "Escape") { if (gesture.current) cancelGesture(); else if (roadTrace.length) setRoadTrace([]); else setSelected(null); return; }
       if (e.key === "Enter" && tool === "road") { finishRoad(); return; }
@@ -202,7 +202,7 @@ export function useMapEditor(o: Options) {
     const blur = () => { setSpaceHeld(false); cancelGesture(); };
     window.addEventListener("keydown", down); window.addEventListener("keyup", up); window.addEventListener("blur", blur);
     return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); window.removeEventListener("blur", blur); };
-  }, [o.active, tool, roadTrace.length, cancelGesture, finishRoad, undo, redo]);
+  }, [o.active, tool, roadTrace.length, cancelGesture, finishRoad, undo, redo, busy]);
 
   const send = useCallback(async (mode: "preview" | "apply") => {
     if (!operations.length) return;
