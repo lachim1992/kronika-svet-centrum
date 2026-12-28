@@ -253,12 +253,16 @@ Deno.serve(async (req) => {
       .in("city_id", cityIds.length ? cityIds : ["00000000-0000-0000-0000-000000000000"]);
     // Canonical city accounts of this turn and the last committed turn (trade services, capital).
     const [curLedgerRes, prevLedgerRes] = await Promise.all([
-      supabase.from("economy_turn_ledgers").select("result").eq("session_id", sessionId).eq("turn_number", currentTurn).maybeSingle(),
-      supabase.from("economy_turn_ledgers").select("committed_result").eq("session_id", sessionId).lt("turn_number", currentTurn)
+      // Only the slices this settlement reads: the whole ledger is ~16 MB per world and parsing it
+      // for several realms at once exhausts the worker's memory. Values are the same canonical fields.
+      supabase.from("economy_turn_ledgers")
+        .select("cityAccounts:result->cityAccounts,prices:result->prices,balances:result->balances,producers:result->snapshot->producers,diagnostics:result->diagnostics")
+        .eq("session_id", sessionId).eq("turn_number", currentTurn).maybeSingle(),
+      supabase.from("economy_turn_ledgers").select("cityAccounts:committed_result->cityAccounts").eq("session_id", sessionId).lt("turn_number", currentTurn)
         .eq("committed", true).order("turn_number", { ascending: false }).limit(1).maybeSingle(),
     ]);
-    const accountsByCity = new Map<string, any>(((curLedgerRes.data?.result?.cityAccounts) || []).map((a: any) => [a.city, a]));
-    const prevAccountsByCity = new Map<string, any>(((prevLedgerRes.data?.committed_result?.cityAccounts) || []).map((a: any) => [a.city, a]));
+    const accountsByCity = new Map<string, any>((((curLedgerRes.data as any)?.cityAccounts) || []).map((a: any) => [a.city, a]));
+    const prevAccountsByCity = new Map<string, any>((((prevLedgerRes.data as any)?.cityAccounts) || []).map((a: any) => [a.city, a]));
     const stapleByCity = new Map<string, any>();
     for (const b of (myBasketRows as any[]) || []) {
       if (b.basket_key === "staple_food") stapleByCity.set(b.city_id, b);
@@ -1521,7 +1525,7 @@ Deno.serve(async (req) => {
       for (const gn of guildNodes) {
         const guildLevel = gn.guild_level || 0;
         const next = accrueGuildSpecialization(gn, playerName, currentTurn,
-          curLedgerRes.data?.result?.snapshot?.producers ?? [], curLedgerRes.data?.result?.diagnostics ?? []);
+          (curLedgerRes.data as any)?.producers ?? [], (curLedgerRes.data as any)?.diagnostics ?? []);
         if (!next) continue;
         // Buffered in fiscalPlan: scores, level and retry marker settle with this player's turn.
         await supabase.from("province_nodes").update(next).eq("id", gn.id).eq("session_id", sessionId).eq("controlled_by", playerName);
@@ -1645,7 +1649,7 @@ Deno.serve(async (req) => {
         // Requested cash claims only; SQL (settle_private_cash_turn) pays them from real business balances
         // inside the same fiscal guard, and ignores them unless the session opted in (private_cash_version>=1).
         // Payment candidates only; SQL bills just provable same-city sellers, from real household cash.
-        household_purchase_candidates: householdPurchaseCandidates(curLedgerRes.data?.result, myCities.map((c: any) => c.id)),
+        household_purchase_candidates: householdPurchaseCandidates(curLedgerRes.data, myCities.map((c: any) => c.id)),
         private_cash_flows: (wageSettlementResult?.cities || []).flatMap((c: any) => [
           { city: c.city, flow_type: 'WAGES', amount: Number(c.wages_paid) || 0 },
           { city: c.city, flow_type: 'OWNERSHIP_INCOME', amount: Number(c.ownership_income_paid) || 0 },

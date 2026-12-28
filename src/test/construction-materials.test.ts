@@ -72,6 +72,6 @@ describe('construction material sub-ledger (one spending channel)', () => {
   });
   it('process-turn attributes the same accrual it books (no extra reserve)', () => {
     const src = readFileSync('supabase/functions/process-turn/index.ts', 'utf8');
-    expect(src).toMatch(/scaleAccrual\([^)]*construction_by_material, productionIncome\)/);
+    expect(src).toMatch(/scaleAccrual\(.*construction_by_material, productionIncome\)/);
   });
 });

@@ -205,3 +205,11 @@ Další úkol: provenience šarží pro kvalitu (grain→flour→bread).
 
 ### Další krok
 Fyzická spotřeba železa pro stavby přes capex kontrakt goodsEconomy (iron jako capex good s vlastním košem).
+
+## 2026-12-28 — JV72O7 turn 2 recovery (turn never closed)
+- Changed: `supabase/functions/process-turn/index.ts` reads only the ledger slices it uses (`cityAccounts`, `prices`, `balances`, `snapshot.producers`, `diagnostics`; previous turn `cityAccounts`) instead of the whole ~16 MB `result` + ~10 MB `committed_result`. Same canonical values, no formula change. `src/test/construction-materials.test.ts`: fixed a source regex that could never match.
+- Cause: after the compute-trade-flows speed-up (c15213e0) was finally deployed, the goods phase passed (31 s), but 4 parallel process-turn calls each parsed the full ledger → "Memory limit exceeded"; the commit-turn worker died leaving the guard `running`.
+- Tests run: 12 files mentioning process-turn, 142/142 pass. Full suite not run.
+- Live: deployed compute-trade-flows, process-turn, refresh-economy, neutral-city-investments from this commit. Orphaned guard set to `failed` (resumable) once, then commit-turn re-run once: JV72O7 is at turn 3, 17/17 realms settled, guard `completed`, no failures.
+- Remaining gap: commit-turn leaves the guard `running` when its worker is killed (needs a controlled stale-guard recovery path); `compute-economy-flow`, `preview-economy`, `ai-faction-turn` still load the whole ledger.
+- Next task: add a server-side stale `running` guard recovery (creator/admin RPC) with a test.
