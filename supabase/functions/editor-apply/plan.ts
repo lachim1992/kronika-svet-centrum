@@ -9,7 +9,7 @@ import { microOf } from "../_shared/microMovement.ts";
 
 export type ParcelRow = {
   id?: string | null; grid_x: number; grid_y: number; parcel_index: number; sub_biome: string; elevation: number;
-  buildable: boolean; capacity_slots: number; status: string; city_id?: string | null; owner_player?: string | null; claim_kind?: string | null;
+  buildable: boolean; build_cost_multiplier?: number; capacity_slots: number; status: string; city_id?: string | null; owner_player?: string | null; claim_kind?: string | null;
 };
 export type EditorWorld = {
   /** Stored or deterministically generated parcels of every cell an operation touches, keyed "x,y,index". */
@@ -109,6 +109,7 @@ export function planEditorBatch(sessionId: string, operations: EditorOp[], world
     if ("error" in road) return fail(opIndex, road.error, micro);
     const roadPlan = planRoadSegments({ sessionId, road, tiles: world.tiles, existingSegments: segments });
     if ("error" in roadPlan) return fail(opIndex, roadPlan.error, micro);
+    if (!roadPlan.edges.length) return fail(opIndex, "Cesta v editoru musí přejít do sousedního velkého pole, jinak ji doprava nerozpozná.", micro);
     segments.push(...roadPlan.segments);
     plan.roads.push({ temp_id: op.tempId, owner_player: op.owner, level: road.level, path_cells: road.path, sub_path_cells: road.subPath, bridge_count: roadPlan.bridgeCount, segments: roadPlan.segments });
     changes.push({ opIndex, kind: op.kind, label: `${road.tier.label} · ${op.owner}`, before: "bez cesty", after: `${roadPlan.length} úseků${roadPlan.bridgeCount ? `, ${roadPlan.bridgeCount}× most` : ""}`, note: ADMIN_NOTE });

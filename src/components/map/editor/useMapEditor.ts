@@ -19,7 +19,7 @@ export type MicroInfo = {
   objects: Array<{ kind: string; label: string; detail?: string }>;
 };
 export type EditorChange = { opIndex: number; kind: string; label: string; before: string; after: string; note?: string };
-export type EditorReview = { ok: boolean; changes: EditorChange[]; issues: EditorIssue[] };
+export type EditorReview = { ok: boolean; changes: EditorChange[]; issues: EditorIssue[]; stateToken?: string };
 
 type Options = {
   active: boolean; sessionId: string; currentTurn: number; playerName: string;
@@ -206,21 +206,22 @@ export function useMapEditor(o: Options) {
 
   const send = useCallback(async (mode: "preview" | "apply") => {
     if (!operations.length) return;
+    if (mode === "apply" && !review?.stateToken) { setNotice("Nejdřív ověř návrh."); return; }
     setBusy(mode);
     const { data, error } = await supabase.functions.invoke("editor-apply", {
-      body: { sessionId: opts.current.sessionId, expectedTurn: opts.current.currentTurn, requestId, mode, operations },
+      body: { sessionId: opts.current.sessionId, expectedTurn: opts.current.currentTurn, requestId, mode, operations, stateToken: mode === "apply" ? review?.stateToken : undefined },
     });
     let body: any = data;
     if (error) { try { body = await (error as { context?: Response }).context?.json(); } catch { body = null; } }
     setBusy(null);
     if (!body) { setNotice(`Server neodpověděl: ${error?.message ?? "neznámá chyba"}. Návrh zůstává.`); return; }
-    if (Array.isArray(body.changes) || Array.isArray(body.issues)) setReview({ ok: !!body.ok, changes: body.changes ?? [], issues: body.issues ?? [] });
-    if (!body.ok) { setNotice(body.error ?? "Návrh obsahuje chyby — nic nebylo uloženo."); return; }
+    if (Array.isArray(body.changes) || Array.isArray(body.issues)) setReview({ ok: !!body.ok, changes: body.changes ?? [], issues: body.issues ?? [], stateToken: body.stateToken });
+    if (!body.ok) { if (body.conflict) setReview(null); setNotice(body.error ?? "Návrh obsahuje chyby — nic nebylo uloženo."); return; }
     if (mode === "preview") { setNotice("Návrh je v pořádku. Tlačítkem Použít ho uložíš do hry."); return; }
     setDraft(EMPTY_DRAFT); setRoadTrace([]);
     await opts.current.onApplied();
     setNotice(body.result?.idempotent ? "Tento návrh už byl uložen dříve; nic se nezdvojilo." : "Změny jsou uložené ve hře.");
-  }, [operations, requestId]);
+  }, [operations, requestId, review]);
 
   return {
     tool, setTool, draft, operations, terrain, brush, setBrush, brushSize, setBrushSize, templateId, setTemplateId, template,

@@ -715,3 +715,13 @@ Plán: `.lovable/plan/atlas.md` (původní `.lovable/plan.md` obnoven z 166e9b1d
 - [x] Plánovač vesnic: vlastní cesty, cooldown, jedna vesnice na město
 - [ ] BLOCKED: fyzický odběr železa (není capex zboží)
 - [ ] Nasazení po testech: migrace → command-dispatch, process-turn, refresh-economy, neutral-city-investments
+
+## Editor přímo na mapě — Blok 1 (2026-12-28)
+- [x] Kód: editor nad stejnou izometrickou mapou, paleta, inspektor, návrh a historie tahů štětce, stavby města a cesty.
+- [x] Kód: sdílený fyzický plán cesty pro editor i BUILD_ROAD_PATH; pravidla šablon pro stavby.
+- [x] Kód: editor-apply s JWT/admin kontrolou, ověření návrhu, verze načteného stavu a atomický SQL plán s auditem/idempotencí.
+- [x] Pravidla: 73 cílených testů prošlo (26 editor + 47 existující kontroly).
+- [ ] Ověření prohlížečem, včetně mobilu; doplnění integračních testů SQL.
+- [ ] BLOCKED: nová migrace a nasazení editor-apply — databáze neodpovídala, nyní se obnovuje. Nezasahovat do her při ověřování.
+- [ ] BLOCKED: skutečný uložit/obnovit cyklus v izolované testovací hře, testy C/E atomického uložení.
+- [ ] Bloky 2–4 nejsou součástí tohoto zásahu.

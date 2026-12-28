@@ -27,7 +27,8 @@ const AppRoutes = () => {
           <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="/" element={<AuthGuard><Welcome /></AuthGuard>} />
           <Route path="/games" element={<AuthGuard><MyGames /></AuthGuard>} />
-          <Route path="/game/:sessionId/editor" element={<AuthGuard><LiveGameEditor /></AuthGuard>} />
+          <Route path="/game/:sessionId/editor" element={<AuthGuard><Dashboard editorInitiallyOpen /></AuthGuard>} />
+          <Route path="/game/:sessionId/editor/legacy" element={<AuthGuard><LiveGameEditor /></AuthGuard>} />
           <Route path="/editor" element={<AuthGuard><ScenarioEditor /></AuthGuard>} />
           <Route path="/game/:sessionId" element={<AuthGuard><Dashboard /></AuthGuard>} />
           <Route path="*" element={<NotFound />} />

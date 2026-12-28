@@ -44,7 +44,7 @@ import GamesTab from "@/pages/game/GamesTab";
 import AILabTab from "@/pages/game/AILabTab";
 import CityActionsPopover from "@/components/map/CityActionsPopover";
 
-const Dashboard = () => {
+const Dashboard = ({ editorInitiallyOpen = false }: { editorInitiallyOpen?: boolean }) => {
   const { sessionId } = useParams<{ sessionId: string }>();
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -69,6 +69,7 @@ const Dashboard = () => {
   const [newTurnNumber, setNewTurnNumber] = useState(0);
   const prevTurnRef = useRef<number | null>(null);
   const [myRole, setMyRole] = useState<string>("player");
+  const [canEditMap, setCanEditMap] = useState(false);
   const [myPlayerName, setMyPlayerName] = useState("Hráč");
   const [worldFoundation, setWorldFoundation] = useState<any>(null);
   const [codexEntityTarget, setCodexEntityTarget] = useState<{ type: string; id: string } | null>(null);
@@ -80,8 +81,9 @@ const Dashboard = () => {
   const [cityActionsTarget, setCityActionsTarget] = useState<string | null>(null);
   const [mapDetailOpen, setMapDetailOpen] = useState(false);
   // Admin editor runs on the game map itself, so the camera and the selected world stay put.
-  const [mapEditorOpen, setMapEditorOpen] = useState(false);
+  const [mapEditorOpen, setMapEditorOpen] = useState(editorInitiallyOpen);
   const [mapResetSignal, setMapResetSignal] = useState(0);
+  useEffect(() => { if (editorInitiallyOpen) setActiveTab("worldmap"); }, [editorInitiallyOpen]);
   const gridKind = worldFoundation?.grid_kind === "square4" ? "square4" : "hex6";
   const userId = user?.id;
   const fallbackPlayerName = players[0]?.player_name;
@@ -178,6 +180,7 @@ const Dashboard = () => {
       ]);
 
       const globalRoles = (globalRoleRes.data || []).map((r: { role: string }) => r.role);
+      setCanEditMap(globalRoles.includes("admin"));
       const globalRole = globalRoles.includes("admin")
         ? "admin"
         : globalRoles.includes("moderator")
@@ -362,6 +365,7 @@ const Dashboard = () => {
     <DevModeProvider allowed={myRole === "admin"}>
     <AppShell
       activeTab={activeTab}
+      hideChrome={mapEditorOpen && canEditMap && activeTab === "worldmap"}
       onTabChange={handleTabChange}
       showDevTab={myRole === "admin"}
       worldName={worldFoundation?.world_name}
@@ -375,7 +379,7 @@ const Dashboard = () => {
           onCityClick={handleCityClickToWiki}
           gridKind={gridKind}
           backgroundMode={activeTab !== "worldmap" && !mapDetailOpen}
-          editorActive={mapEditorOpen && myRole === "admin" && activeTab === "worldmap"}
+          editorActive={mapEditorOpen && canEditMap && activeTab === "worldmap"}
           onEditorClose={() => setMapEditorOpen(false)}
           onDetailOpenChange={setMapDetailOpen}
           resetSignal={mapResetSignal}
@@ -613,7 +617,7 @@ const Dashboard = () => {
         <AILabTab sessionId={session.id} myRole={myRole} onRefetch={refetch} />
       )}
       </div>
-      {myRole === "admin" && createPortal(
+      {canEditMap && createPortal(
         <Button size="sm" variant="secondary" className={`fixed bottom-20 left-4 z-[80] shadow-lg ${mapEditorOpen && activeTab === "worldmap" ? "hidden" : mapDetailOpen ? "hidden md:inline-flex" : ""}`}
           onClick={() => { setMapDetailOpen(false); setActiveTab("worldmap"); setMapEditorOpen(true); }}>
           ★ Editor hry

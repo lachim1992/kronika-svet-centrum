@@ -3616,6 +3616,48 @@ export type Database = {
           },
         ]
       }
+      editor_batches: {
+        Row: {
+          created_at: string
+          id: string
+          plan: NonNullable<Json>
+          request_id: string
+          result: NonNullable<Json>
+          session_id: string
+          turn_number: number
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id?: string
+          plan: NonNullable<Json>
+          request_id: string
+          result: NonNullable<Json>
+          session_id: string
+          turn_number: number
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          plan?: NonNullable<Json>
+          request_id?: string
+          result?: NonNullable<Json>
+          session_id?: string
+          turn_number?: number
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "editor_batches_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "game_sessions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       encyclopedia_images: {
         Row: {
           created_at: string
@@ -14259,6 +14301,16 @@ export type Database = {
           p_token: string
           p_turn: number
           p_writes: Json
+        }
+        Returns: Json
+      }
+      apply_editor_batch: {
+        Args: {
+          p_expected_turn: number
+          p_plan: Json
+          p_request: string
+          p_session: string
+          p_user: string
         }
         Returns: Json
       }

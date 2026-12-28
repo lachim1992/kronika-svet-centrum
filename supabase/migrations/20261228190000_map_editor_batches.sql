@@ -10,6 +10,7 @@ CREATE TABLE public.editor_batches (
   created_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (session_id, request_id)
 );
+CREATE INDEX editor_batches_user_idx ON public.editor_batches(user_id);
 CREATE INDEX editor_batches_session_idx ON public.editor_batches (session_id, created_at DESC);
 GRANT ALL ON public.editor_batches TO service_role;
 ALTER TABLE public.editor_batches ENABLE ROW LEVEL SECURITY;
@@ -19,9 +20,11 @@ CREATE OR REPLACE FUNCTION public.apply_editor_batch(p_session uuid, p_user uuid
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE
   s record; prev jsonb; r jsonb; seg jsonb; b jsonb; p public.tile_parcels;
+  v_now jsonb; v_count integer;
   v_id uuid; v_proj uuid; v_used integer; v_existing integer; v_parcels integer := 0;
   v_buildings jsonb := '[]'::jsonb; v_roads jsonb := '[]'::jsonb; v_result jsonb;
 BEGIN
+  IF NOT public.has_role(p_user, 'admin') THEN RAISE EXCEPTION 'EDITOR_ERROR: Editor je jen pro administrátory.'; END IF;
   -- Same row the turn resolver updates: an editor save and a turn can never interleave.
   SELECT id, current_turn, resolving_turn INTO s FROM public.game_sessions WHERE id = p_session FOR UPDATE;
   IF s.id IS NULL THEN RAISE EXCEPTION 'EDITOR_ERROR: Hra neexistuje.'; END IF;
@@ -29,6 +32,47 @@ BEGIN
   IF prev IS NOT NULL THEN RETURN prev || jsonb_build_object('idempotent', true); END IF;
   IF s.resolving_turn IS NOT NULL THEN RAISE EXCEPTION 'EDITOR_CONFLICT: Právě se zpracovává tah.'; END IF;
   IF s.current_turn IS DISTINCT FROM p_expected_turn THEN RAISE EXCEPTION 'EDITOR_CONFLICT: Hra mezitím postoupila do tahu %.', s.current_turn; END IF;
+
+  -- Rare authoring saves take short table locks: even inserts on a previously empty slot cannot
+  -- slip between our revalidation and write. No table privileges are granted to the caller.
+  LOCK TABLE public.tile_parcels, public.tile_parcel_contents, public.city_buildings, public.cities,
+    public.building_templates, public.province_hexes, public.road_segments, public.game_players IN SHARE ROW EXCLUSIVE MODE;
+  FOR r IN SELECT * FROM jsonb_array_elements(COALESCE(p_plan->'guards'->'parcels', '[]'::jsonb)) LOOP
+    SELECT to_jsonb(tp) INTO v_now FROM public.tile_parcels tp WHERE id = (r->>'id')::uuid AND session_id = p_session;
+    IF v_now IS NULL OR NOT (v_now @> r) THEN RAISE EXCEPTION 'EDITOR_CONFLICT: Parcela se od ověření změnila.'; END IF;
+  END LOOP;
+  FOR r IN SELECT * FROM jsonb_array_elements(COALESCE(p_plan->'guards'->'cities', '[]'::jsonb)) LOOP
+    SELECT to_jsonb(c) INTO v_now FROM public.cities c WHERE id = (r->>'id')::uuid AND session_id = p_session;
+    IF v_now IS NULL OR NOT (v_now @> r) THEN RAISE EXCEPTION 'EDITOR_CONFLICT: Město se od ověření změnilo.'; END IF;
+    SELECT count(*) INTO v_count FROM public.city_buildings WHERE city_id = (r->>'id')::uuid;
+    IF v_count <> (SELECT count(*) FROM jsonb_array_elements(COALESCE(p_plan->'guards'->'buildings', '[]'::jsonb)) x WHERE x->>'city_id' = r->>'id') THEN
+      RAISE EXCEPTION 'EDITOR_CONFLICT: Ve městě od ověření přibyla nebo ubyla stavba.'; END IF;
+  END LOOP;
+  FOR r IN SELECT * FROM jsonb_array_elements(COALESCE(p_plan->'guards'->'templates', '[]'::jsonb)) LOOP
+    SELECT to_jsonb(t) INTO v_now FROM public.building_templates t WHERE id = (r->>'id')::uuid;
+    IF v_now IS NULL OR NOT (v_now @> r) THEN RAISE EXCEPTION 'EDITOR_CONFLICT: Šablona se od ověření změnila.'; END IF;
+  END LOOP;
+  FOR r IN SELECT * FROM jsonb_array_elements(COALESCE(p_plan->'guards'->'buildings', '[]'::jsonb)) LOOP
+    SELECT to_jsonb(cb) INTO v_now FROM public.city_buildings cb WHERE id = (r->>'id')::uuid AND session_id = p_session;
+    IF v_now IS NULL OR NOT (v_now @> r) THEN RAISE EXCEPTION 'EDITOR_CONFLICT: Stavba se od ověření změnila.'; END IF;
+  END LOOP;
+  FOR r IN SELECT * FROM jsonb_array_elements(COALESCE(p_plan->'guards'->'tiles', '[]'::jsonb)) LOOP
+    SELECT to_jsonb(h) INTO v_now FROM public.province_hexes h WHERE session_id = p_session AND grid_x = (r->>'grid_x')::int AND grid_y = (r->>'grid_y')::int;
+    IF v_now IS NULL OR NOT (v_now @> r) THEN RAISE EXCEPTION 'EDITOR_CONFLICT: Pole se od ověření změnilo.'; END IF;
+  END LOOP;
+  FOR r IN SELECT * FROM jsonb_array_elements(COALESCE(p_plan->'guards'->'roads', '[]'::jsonb)) LOOP
+    SELECT to_jsonb(rs) INTO v_now FROM public.road_segments rs WHERE id = (r->>'id')::uuid AND session_id = p_session;
+    IF v_now IS NULL OR NOT (v_now @> r) THEN RAISE EXCEPTION 'EDITOR_CONFLICT: Cesta se od ověření změnila.'; END IF;
+  END LOOP;
+  -- No side effects of materialization survive a refused batch.
+  FOR r IN SELECT * FROM jsonb_array_elements(COALESCE(p_plan->'seeds', '[]'::jsonb)) LOOP
+    IF EXISTS (SELECT 1 FROM public.tile_parcels WHERE session_id = p_session AND grid_x = (r->>'grid_x')::int
+      AND grid_y = (r->>'grid_y')::int AND parcel_index = (r->>'parcel_index')::int) THEN
+      RAISE EXCEPTION 'EDITOR_CONFLICT: Políčko bylo od ověření vyměřeno.'; END IF;
+    INSERT INTO public.tile_parcels(session_id, grid_x, grid_y, parcel_index, parcel_x, parcel_y, sub_biome, elevation, buildable, build_cost_multiplier, capacity_slots, status)
+      VALUES(p_session, (r->>'grid_x')::int, (r->>'grid_y')::int, (r->>'parcel_index')::int, (r->>'parcel_x')::int, (r->>'parcel_y')::int,
+        r->>'sub_biome', (r->>'elevation')::int, (r->>'buildable')::boolean, COALESCE((r->>'build_cost_multiplier')::numeric, 1), (r->>'capacity_slots')::int, r->>'status');
+  END LOOP;
 
   FOR r IN SELECT * FROM jsonb_array_elements(COALESCE(p_plan->'parcels', '[]'::jsonb)) LOOP
     SELECT * INTO p FROM public.tile_parcels WHERE session_id = p_session AND grid_x = (r->>'grid_x')::int

@@ -470,6 +470,20 @@
       "when": 1795383098636,
       "tag": "0066_migration",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1798490689070,
+      "tag": "0067_map_editor_batches",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1798491139196,
+      "tag": "0068_map_editor_slot_guard",
+      "breakpoints": true
     }
   ]
 }

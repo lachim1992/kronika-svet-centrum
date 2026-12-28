@@ -646,12 +646,19 @@ export default function IsometricSquareMap({ sessionId, playerName, currentTurn 
     setRoadDraft([]);
     setBuildingAction(null);
   }, [resetSignal]);
+  const editorGameSelection = useRef<{ tile: Tile | null; army: string | null; parcel: string | null; node: string | null; city: string | null } | null>(null);
   useEffect(() => {
-    if (!editorActive) return;
-    // Edit mode suspends every game interaction: open panels, orders in progress and drafts close.
-    setSelected(null); setSelectedArmyId(null); setSelectedParcelId(null); setSelectedNodeId(null);
-    setCityLayerCityId(null); setRoadDraft([]); setBuildingAction(null); setArmyMoveMode(false);
-    onDetailOpenChange?.(false);
+    if (editorActive) {
+      // Preserve the selected game object, but suspend its panel/orders while editor clicks own the map.
+      editorGameSelection.current = { tile: selected, army: selectedArmyId, parcel: selectedParcelId, node: selectedNodeId, city: cityLayerCityId };
+      setSelected(null); setSelectedArmyId(null); setSelectedParcelId(null); setSelectedNodeId(null);
+      setCityLayerCityId(null); setRoadDraft([]); setBuildingAction(null); setArmyMoveMode(false);
+      onDetailOpenChange?.(false);
+    } else if (editorGameSelection.current) {
+      const saved = editorGameSelection.current; editorGameSelection.current = null;
+      setSelected(saved.tile); setSelectedArmyId(saved.army); setSelectedParcelId(saved.parcel); setSelectedNodeId(saved.node); setCityLayerCityId(saved.city);
+      onDetailOpenChange?.(!!saved.tile || !!saved.army);
+    }
   }, [editorActive]); // eslint-disable-line react-hooks/exhaustive-deps
   // Viewing/reloading the map is read-only. Founding and explicit rollout commands
   // own city footprints; auto-seeding here caused writes and a second full reload.

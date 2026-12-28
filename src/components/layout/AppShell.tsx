@@ -16,6 +16,8 @@ interface AppShellProps {
   children: ReactNode;
   bottomExtras?: ReactNode;
   mapBackground?: ReactNode;
+  /** Map editor has its own top bar and bottom sheet; hide overlapping game chrome without remounting the map. */
+  hideChrome?: boolean;
 }
 
 const AppShell = ({
@@ -29,6 +31,7 @@ const AppShell = ({
   children,
   bottomExtras,
   mapBackground,
+  hideChrome = false,
 }: AppShellProps) => {
   const isMobile = useIsMobile();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
@@ -56,7 +59,7 @@ const AppShell = ({
         style={{ marginLeft: mapFirst ? 0 : sidebarWidth }}
       >
         {/* Sticky header + HUD */}
-        <div className="sticky top-0 z-40 shrink-0">
+        <div className={hideChrome ? "hidden" : "sticky top-0 z-40 shrink-0"}>
           {header}
           {resourceHud}
           {mapFirst && (

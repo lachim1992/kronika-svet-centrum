@@ -146,6 +146,9 @@ describe("D — road", () => {
     expect(planEditorBatch(S, [road(across)], existing).issues[0].message).toMatch(/už cesta/);
     expect(planEditorBatch(S, [road(across, "Cizinec")], world([])).issues[0].message).toMatch(/v této hře není/);
   });
+  it("blocks a road confined to one macro cell, which transport cannot recognize", () => {
+    expect(planEditorBatch(S, [road([[0, 0, 0, 0], [0, 0, 1, 0]])], world([])).issues[0].message).toMatch(/sousedního velkého pole/);
+  });
   it("keeps the player command rule: a sent macro path must match the trace", () => {
     const sub = across.map(([gridX, gridY, parcelX, parcelY]) => ({ gridX, gridY, parcelX, parcelY }));
     expect(parseRoadPath({ pathCells: [{ x: 0, y: 0 }, { x: 0, y: 1 }], subPathCells: sub, level: 1 })).toEqual({ error: "Trasa polí neodpovídá trase podčtverců" });

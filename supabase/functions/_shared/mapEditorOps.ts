@@ -11,7 +11,7 @@ export type PaintMicroOp = { kind: "paint_micro"; gridX: number; gridY: number; 
 export type PlaceBuildingOp = { kind: "place_building"; tempId: string; cityId: string; gridX: number; gridY: number; parcelIndex: number; templateId: string };
 export type BuildRoadOp = { kind: "build_road"; tempId: string; owner: string; level: number; subPath: RoadSubCell[] };
 export type EditorOp = PaintMicroOp | PlaceBuildingOp | BuildRoadOp;
-export type EditorRequest = { sessionId: string; expectedTurn: number; requestId: string; mode: "preview" | "apply"; operations: EditorOp[] };
+export type EditorRequest = { sessionId: string; expectedTurn: number; requestId: string; mode: "preview" | "apply"; operations: EditorOp[]; stateToken?: string };
 /** One problem tied to an operation; `micro` lets the UI centre the camera on it. */
 export type EditorIssue = { opIndex: number; message: string; micro?: Micro; conflict?: boolean };
 
@@ -31,6 +31,7 @@ export function parseEditorRequest(body: unknown): EditorRequest | { error: stri
   if (b.mode !== "preview" && b.mode !== "apply") return { error: "Neplatný režim" };
   if (!Array.isArray(b.operations) || b.operations.length === 0) return { error: "Návrh neobsahuje žádnou změnu" };
   if (b.operations.length > EDITOR_MAX_OPS) return { error: `Návrh smí mít nejvýš ${EDITOR_MAX_OPS} změn` };
+  if (b.stateToken !== undefined && (typeof b.stateToken !== "string" || !/^[a-f0-9]{64}$/.test(b.stateToken))) return { error: "Neplatná verze návrhu" };
   const operations: EditorOp[] = [];
   for (const raw of b.operations as any[]) {
     if (!raw || typeof raw !== "object") return { error: "Neplatná změna" };
@@ -52,7 +53,7 @@ export function parseEditorRequest(body: unknown): EditorRequest | { error: stri
     if (paints.has(key)) return { error: "Jedno políčko smí být v návrhu přemalováno jen jednou" };
     paints.add(key);
   }
-  return { sessionId: b.sessionId, expectedTurn: b.expectedTurn as number, requestId: b.requestId, mode: b.mode, operations };
+  return { sessionId: b.sessionId, expectedTurn: b.expectedTurn as number, requestId: b.requestId, mode: b.mode, operations, stateToken: b.stateToken as string | undefined };
 }
 
 export type ParcelTerrain = { sub_biome: string; elevation: number };

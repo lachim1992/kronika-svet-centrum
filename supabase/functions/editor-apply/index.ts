@@ -7,7 +7,6 @@ import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { AuthError, bearer, isAdminUser } from "../_shared/sessionAuth.ts";
 import { parseEditorRequest, type EditorOp } from "../_shared/mapEditorOps.ts";
 import { generateTileParcels, TILE_PARCEL_COUNT } from "../_shared/tileParcels.ts";
-import { ensureTileParcels } from "../_shared/citySeat.ts";
 import { parseRoadPath, roadTileBounds } from "../_shared/roadPlan.ts";
 import { parcelKey, planEditorBatch, type EditorWorld, type ParcelRow } from "./plan.ts";
 
@@ -27,7 +26,7 @@ const TILE_COLS = "grid_x, grid_y, biome_family, mean_height, has_river, river_d
 const asTerrain = (row: any) => ({ biome_family: row.biome_family, elevation: row.mean_height, has_river: row.has_river,
   river_direction: row.river_direction, is_coastal: row.coastal, is_passable: row.is_passable });
 
-async function loadWorld(db: any, sessionId: string, operations: EditorOp[], materialize: boolean): Promise<EditorWorld> {
+async function loadWorld(db: any, sessionId: string, operations: EditorOp[]): Promise<EditorWorld> {
   const cells = new Map<string, { x: number; y: number; paint: boolean }>();
   const want = new Set<string>(); // tiles needed for rules
   const cityIds = new Set<string>(); const templateIds = new Set<string>();
@@ -48,9 +47,9 @@ async function loadWorld(db: any, sessionId: string, operations: EditorOp[], mat
   }
 
   const [cityRes, templateRes, playerRes] = await Promise.all([
-    cityIds.size ? db.from("cities").select("id, name, owner_player, settlement_level, grid_x, grid_y, province_q, province_r").eq("session_id", sessionId).in("id", [...cityIds]) : { data: [], error: null },
-    templateIds.size ? db.from("building_templates").select("*").in("id", [...templateIds]) : { data: [], error: null },
-    db.from("game_players").select("player_name").eq("session_id", sessionId),
+    cityIds.size ? db.from("cities").select("id, name, owner_player, settlement_level, grid_x, grid_y, province_q, province_r, updated_at").eq("session_id", sessionId).in("id", [...cityIds]).order("id") : { data: [], error: null },
+    templateIds.size ? db.from("building_templates").select("*").in("id", [...templateIds]).order("id") : { data: [], error: null },
+    db.from("game_players").select("player_name").eq("session_id", sessionId).order("player_name"),
   ]);
   for (const r of [cityRes, templateRes, playerRes]) if (r.error) throw r.error;
   for (const c of cityRes.data || []) want.add(`${c.grid_x ?? c.province_q},${c.grid_y ?? c.province_r}`);
@@ -70,17 +69,10 @@ async function loadWorld(db: any, sessionId: string, operations: EditorOp[], mat
   for (const cell of cells.values()) {
     if (!tileAt.has(`${cell.x},${cell.y}`)) continue; // outside the map: operations on it fail in the planner
     const read = () => db.from("tile_parcels")
-      .select("id, grid_x, grid_y, parcel_index, sub_biome, elevation, buildable, capacity_slots, status, city_id, owner_player, claim_kind")
-      .eq("session_id", sessionId).eq("grid_x", cell.x).eq("grid_y", cell.y);
+      .select("id, grid_x, grid_y, parcel_index, sub_biome, elevation, buildable, build_cost_multiplier, capacity_slots, status, city_id, owner_player, claim_kind, updated_at")
+      .eq("session_id", sessionId).eq("grid_x", cell.x).eq("grid_y", cell.y).order("parcel_index");
     let { data: stored, error } = await read();
     if (error) throw error;
-    // Materializing the deterministic 36 parcels changes nothing a player can see; it only gives the
-    // atomic batch real rows to lock. Preview never writes.
-    if (materialize && cell.paint && (stored || []).length < TILE_PARCEL_COUNT) {
-      await ensureTileParcels(db, sessionId, cell.x, cell.y);
-      ({ data: stored, error } = await read());
-      if (error) throw error;
-    }
     for (const row of stored || []) parcels.set(parcelKey(row.grid_x, row.grid_y, row.parcel_index), row as ParcelRow);
     if ((stored || []).length < TILE_PARCEL_COUNT) {
       const tile = tileAt.get(`${cell.x},${cell.y}`);
@@ -91,7 +83,7 @@ async function loadWorld(db: any, sessionId: string, operations: EditorOp[], mat
       for (const spec of generateTileParcels(sessionId, cell.x, cell.y, asTerrain(tile), neighbours)) {
         const key = parcelKey(cell.x, cell.y, spec.parcelIndex);
         if (!parcels.has(key)) parcels.set(key, { id: null, grid_x: cell.x, grid_y: cell.y, parcel_index: spec.parcelIndex, sub_biome: spec.subBiome,
-          elevation: spec.elevation, buildable: spec.buildable, capacity_slots: spec.capacitySlots, status: spec.buildable ? "wild" : "blocked" });
+          elevation: spec.elevation, buildable: spec.buildable, build_cost_multiplier: spec.buildCostMultiplier, capacity_slots: spec.capacitySlots, status: spec.buildable ? "wild" : "blocked" });
       }
     }
   }
@@ -99,13 +91,13 @@ async function loadWorld(db: any, sessionId: string, operations: EditorOp[], mat
   const parcelIds = [...parcels.values()].map(p => p.id).filter(Boolean) as string[];
   const usedSlots = new Map<string, number>();
   for (let i = 0; i < parcelIds.length; i += 200) {
-    const { data, error } = await db.from("tile_parcel_contents").select("parcel_id, slots_used").in("parcel_id", parcelIds.slice(i, i + 200));
+    const { data, error } = await db.from("tile_parcel_contents").select("parcel_id, slots_used").in("parcel_id", parcelIds.slice(i, i + 200)).order("id");
     if (error) throw error;
     for (const row of data || []) usedSlots.set(row.parcel_id, (usedSlots.get(row.parcel_id) || 0) + Number(row.slots_used || 0));
   }
   const cityBuildings = new Map<string, any[]>();
   if (cityIds.size) {
-    const rows = await fetchAll((from, to) => db.from("city_buildings").select("city_id, name, template_id, status").in("city_id", [...cityIds]).order("id").range(from, to));
+    const rows = await fetchAll((from, to) => db.from("city_buildings").select("id, city_id, name, template_id, status").in("city_id", [...cityIds]).order("id").range(from, to));
     for (const row of rows) cityBuildings.set(row.city_id, [...(cityBuildings.get(row.city_id) || []), row]);
   }
   const roadSegments = operations.some(op => op.kind === "build_road")
@@ -131,7 +123,7 @@ Deno.serve(async (req) => {
 
     const parsed = parseEditorRequest(await req.json().catch(() => null));
     if ("error" in parsed) return json({ ok: false, error: parsed.error }, 400);
-    const { sessionId, expectedTurn, requestId, mode, operations } = parsed;
+    const { sessionId, expectedTurn, requestId, mode, operations, stateToken } = parsed;
 
     const { data: session, error: sErr } = await db.from("game_sessions").select("id, current_turn, resolving_turn").eq("id", sessionId).maybeSingle();
     if (sErr) throw sErr;
@@ -143,11 +135,23 @@ Deno.serve(async (req) => {
     if (session.resolving_turn != null) return json({ ok: false, conflict: true, error: "Právě se zpracovává tah — návrh zůstává, ulož ho po dokončení tahu." }, 409);
     if (session.current_turn !== expectedTurn) return json({ ok: false, conflict: true, error: `Hra mezitím postoupila do tahu ${session.current_turn}. Návrh zůstává; ověř ho znovu.` }, 409);
 
-    const world = await loadWorld(db, sessionId, operations, mode === "apply");
+    const world = await loadWorld(db, sessionId, operations);
     const { plan, changes, issues } = planEditorBatch(sessionId, operations, world);
-    if (mode === "preview") return json({ ok: issues.length === 0, mode, turn: session.current_turn, changes, issues });
+    // Fingerprint the exact rows/rules the preview read. Apply refuses a different snapshot.
+    const snapshot = {
+      parcels: [...world.parcels.values()].filter(p => p.id), slots: [...world.parcels.values()].filter(p => p.id).map(p => [p.id, world.usedSlots.get(p.id!) || 0]),
+      cities: [...world.cities.values()], templates: [...world.templates.values()], buildings: [...world.cityBuildings.values()].flat(),
+      tiles: world.tiles, roads: world.roadSegments, players: [...world.players].sort(),
+    };
+    const bytes = new TextEncoder().encode(JSON.stringify(snapshot));
+    const fingerprint = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))).map(x => x.toString(16).padStart(2, "0")).join("");
+    // Materialize all missing sub-parcels INSIDE the same SQL transaction, not while loading/previewing.
+    (plan as any).seeds = [...world.parcels.values()].filter(p => !p.id).map(p => ({ ...p, parcel_x: p.parcel_index % 6, parcel_y: Math.floor(p.parcel_index / 6) }));
+    (plan as any).guards = snapshot;
+    if (mode === "preview") return json({ ok: issues.length === 0, mode, turn: session.current_turn, changes, issues, stateToken: fingerprint });
     if (issues.length) return json({ ok: false, conflict: issues.some(i => i.conflict), error: "Návrh obsahuje chyby — nic nebylo uloženo.", changes, issues }, issues.some(i => i.conflict) ? 409 : 422);
 
+    if (stateToken !== fingerprint) return json({ ok: false, conflict: true, error: "Stav světa se od kontroly změnil — ověř návrh znovu. Nic nebylo uloženo." }, 409);
     const { data: result, error: applyErr } = await db.rpc("apply_editor_batch", {
       p_session: sessionId, p_user: u.user.id, p_request: requestId, p_expected_turn: expectedTurn, p_plan: plan });
     if (applyErr) {
