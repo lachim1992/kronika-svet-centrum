@@ -51,4 +51,32 @@ describe("blocked turn handling", () => {
       vi.unstubAllGlobals();
     }
   });
+  it("resumes an interrupted turn only through the explicit action, once", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    invoke.mockReset();
+    invoke.mockResolvedValue({ data: { ok: true, newTurn: 2, results: {} }, error: null });
+    let hook: ReturnType<typeof useNextTurn> | undefined;
+    let resolving: number | null = 2;
+    function Probe() {
+      hook = useNextTurn({ sessionId: "s", currentTurn: 1, playerName: "p", resolvingTurn: resolving, onComplete: vi.fn() });
+      return null;
+    }
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<Probe />));
+      expect(hook?.canResume).toBe(true);
+      await act(async () => { await hook?.resumeTurn(); });
+      expect(invoke).toHaveBeenCalledTimes(1);
+      expect(invoke.mock.calls[0][1].body).toEqual({ sessionId: "s", playerName: "p", expectedTurn: 1 });
+      resolving = null;
+      await act(async () => root.render(<Probe />));
+      expect(hook?.canResume).toBe(false);
+      await act(async () => { await hook?.resumeTurn(); });
+      expect(invoke).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
 });

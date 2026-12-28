@@ -6,6 +6,9 @@ import { templateSiteRole } from "../_shared/ruralSites.ts";
 import { terrainReason } from "../_shared/terrainSuitability.ts";
 import { parseRoadPath, planRoadSegments, type RoadSubCell } from "../_shared/roadPlan.ts";
 import { microOf } from "../_shared/microMovement.ts";
+import { EDITOR_TILE_MAX_MEN } from "../_shared/mapEditorOps.ts";
+import { subBiomeDefinition } from "../_shared/tileParcels.ts";
+import { computeStackPower, UNIT_RECRUIT_MORALE, UNIT_TYPE_LABELS } from "../_shared/unitTypes.ts";
 
 export type ParcelRow = {
   id?: string | null; grid_x: number; grid_y: number; parcel_index: number; sub_biome: string; elevation: number;
@@ -21,20 +24,25 @@ export type EditorWorld = {
   cityBuildings: Map<string, Array<{ name: string; template_id: string | null; status: string }>>;
   tiles: any[];
   roadSegments: any[];
+  /** Every owner an object may be added for: human seats, AI factions and neutral city owners. */
   players: Set<string>;
+  /** Active deployed armies on the large squares an army operation touches. */
+  armies?: Array<{ id: string; name?: string; player_name: string; soldiers: number; grid_x: number; grid_y: number; parcel_index: number | null }>;
 };
 export type PlannedChange = { opIndex: number; kind: EditorOp["kind"]; label: string; before: string; after: string; note?: string };
 export type EditorPlan = {
   parcels: Array<{ grid_x: number; grid_y: number; parcel_index: number; expected_sub_biome: string } & ReturnType<typeof paintedTerrain>>;
   buildings: Array<{ temp_id: string; city_id: string; grid_x: number; grid_y: number; parcel_index: number; land_use: string; row: Record<string, unknown> }>;
   roads: Array<{ temp_id: string; owner_player: string; level: number; path_cells: unknown[]; sub_path_cells: RoadSubCell[]; bridge_count: number; segments: unknown[] }>;
+  armies: Array<{ temp_id: string; owner_player: string; name: string; grid_x: number; grid_y: number; parcel_index: number; formation_type: string;
+    morale: number; soldiers: number; power: number; army_type: string; composition: Array<{ unit_type: string; manpower: number }> }>;
 };
 
 export const parcelKey = (x: number, y: number, index: number) => `${x},${y},${index}`;
 export const ADMIN_NOTE = "Zásah správce: bez nákladů, hotovo ihned.";
 
 export function planEditorBatch(sessionId: string, operations: EditorOp[], world: EditorWorld): { plan: EditorPlan; changes: PlannedChange[]; issues: EditorIssue[] } {
-  const plan: EditorPlan = { parcels: [], buildings: [], roads: [] };
+  const plan: EditorPlan = { parcels: [], buildings: [], roads: [], armies: [] };
   const changes: PlannedChange[] = []; const issues: EditorIssue[] = [];
   const fail = (opIndex: number, message: string, micro?: { x: number; y: number }, conflict = false) => { issues.push({ opIndex, message, micro, conflict }); };
 
@@ -113,6 +121,44 @@ export function planEditorBatch(sessionId: string, operations: EditorOp[], world
     segments.push(...roadPlan.segments);
     plan.roads.push({ temp_id: op.tempId, owner_player: op.owner, level: road.level, path_cells: road.path, sub_path_cells: road.subPath, bridge_count: roadPlan.bridgeCount, segments: roadPlan.segments });
     changes.push({ opIndex, kind: op.kind, label: `${road.tier.label} · ${op.owner}`, before: "bez cesty", after: `${roadPlan.length} úseků${roadPlan.bridgeCount ? `, ${roadPlan.bridgeCount}× most` : ""}`, note: ADMIN_NOTE });
+  });
+
+  // 4) Armies: an exact camp square on passable land, never mixed with another owner's army, and the
+  //    large square never holds more men than its 36 micro squares can (men already there count).
+  const tileMen = new Map<string, number>(); const camps = new Set<string>(); const tileOwners = new Map<string, Set<string>>();
+  const occupy = (x: number, y: number, index: number | null, owner: string, men: number) => {
+    const t = `${x},${y}`;
+    tileMen.set(t, (tileMen.get(t) || 0) + men);
+    if (index != null) camps.add(parcelKey(x, y, index));
+    tileOwners.set(t, (tileOwners.get(t) || new Set<string>()).add(owner));
+  };
+  for (const a of world.armies || []) occupy(a.grid_x, a.grid_y, a.parcel_index, a.player_name, Number(a.soldiers) || 0);
+  operations.forEach((op, opIndex) => {
+    if (op.kind !== "place_army") return;
+    const micro = microOfOp(op); const t = `${op.gridX},${op.gridY}`; const key = parcelKey(op.gridX, op.gridY, op.parcelIndex);
+    if (!world.players.has(op.owner)) return fail(opIndex, `Vlastník armády ${op.owner} v této hře není`, micro);
+    const tile = world.tiles.find((h: any) => h.grid_x === op.gridX && h.grid_y === op.gridY);
+    if (!tile) return fail(opIndex, "Políčko leží mimo mapu", micro);
+    if (tile.is_passable === false || tile.biome_family === "sea") return fail(opIndex, "Armáda nemůže tábořit na moři ani na neprůchodném poli", micro);
+    const parcel = world.parcels.get(key);
+    if (parcel && subBiomeDefinition(parcel.sub_biome)?.water) return fail(opIndex, "Armáda nemůže tábořit na vodním políčku", micro);
+    const foreign = [...(tileOwners.get(t) || [])].filter(owner => owner !== op.owner);
+    if (foreign.length) return fail(opIndex, `Na tomto poli už stojí armáda jiného vlastníka (${foreign.join(", ")}) — postav ji na sousední pole`, micro, true);
+    if (camps.has(key)) return fail(opIndex, "Na tomto políčku už táboří jiná armáda", micro, true);
+    const composition = op.units.map(u => ({ unit_type: u.type, manpower: u.men }));
+    const soldiers = composition.reduce((sum, c) => sum + c.manpower, 0);
+    const before = tileMen.get(t) || 0;
+    if (before + soldiers > EDITOR_TILE_MAX_MEN) return fail(opIndex, `Pole unese nejvýš ${EDITOR_TILE_MAX_MEN} mužů (200 na políčko); už jich tu je ${before}, armáda má ${soldiers}`, micro);
+    // Recruit morale of the catalogue, weighted by men — the same numbers a recruited unit starts with.
+    const morale = Math.round(composition.reduce((sum, c) => sum + (UNIT_RECRUIT_MORALE[c.unit_type] ?? 60) * c.manpower, 0) / soldiers);
+    const main = [...composition].sort((a, b) => b.manpower - a.manpower)[0];
+    const cavalry = composition.every(c => c.unit_type.endsWith("_CAVALRY"));
+    occupy(op.gridX, op.gridY, op.parcelIndex, op.owner, soldiers);
+    plan.armies.push({ temp_id: op.tempId, owner_player: op.owner, name: op.name, grid_x: op.gridX, grid_y: op.gridY, parcel_index: op.parcelIndex,
+      formation_type: composition.length > 1 ? "ARMY" : cavalry ? "CAVALRY" : "UNIT", morale, soldiers, power: computeStackPower(composition, morale),
+      army_type: UNIT_TYPE_LABELS[main.unit_type] || main.unit_type, composition });
+    changes.push({ opIndex, kind: op.kind, label: `Armáda ${op.name} · ${op.owner}`, before: `${before} mužů na poli`, after: `${before + soldiers} mužů na poli`,
+      note: `${composition.map(c => `${UNIT_TYPE_LABELS[c.unit_type] || c.unit_type} ${c.manpower}`).join(", ")}. ${ADMIN_NOTE} Muži se započítají do mobilizace vlastníka a platí se za ně údržba jako u každé armády.` });
   });
   return { plan, changes, issues };
 }

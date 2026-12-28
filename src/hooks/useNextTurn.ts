@@ -22,8 +22,11 @@ export function useNextTurn({ sessionId, currentTurn, playerName, gameMode, reso
     : conflictState?.sessionId === sessionId && conflictState.turn === currentTurn
       ? conflictState.message : null;
 
-  const processNextTurn = async () => {
-    if (turnProblem) return;
+  // `resume` is the explicit "finish the interrupted turn" action. The server alone
+  // decides whether it is safe: it continues from the last journaled phase, or
+  // answers 409 while the previous worker may still be alive. Nothing is replayed.
+  const run = async (resume: boolean) => {
+    if (resume ? resolvingTurn == null : !!turnProblem) return;
     if (inFlight.current) return;
     inFlight.current = true;
     setProcessing(true);
@@ -151,5 +154,7 @@ export function useNextTurn({ sessionId, currentTurn, playerName, gameMode, reso
     }
   };
 
-  return { processing, processNextTurn, turnProblem };
+  const processNextTurn = () => run(false);
+  const resumeTurn = () => run(true);
+  return { processing, processNextTurn, turnProblem, resumeTurn, canResume: resolvingTurn != null };
 }

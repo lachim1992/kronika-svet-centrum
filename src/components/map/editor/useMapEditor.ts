@@ -5,11 +5,16 @@ import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { EMPTY_DRAFT, draftTerrain, flattenDraft, pushStep, redoStep, undoStep, type EditorDraft } from "@/lib/mapEditorDraft";
 import { areSubRoadNeighbours, subRoadDetour, subRoadPathBetween, type SubRoadCell } from "@/lib/tileRoads";
-import { brushMicros, paintReason, type EditorIssue, type EditorOp } from "../../../../supabase/functions/_shared/mapEditorOps";
+import { ARMY_UNIT_TYPES, EDITOR_TILE_MAX_MEN, brushMicros, paintReason, type EditorIssue, type EditorOp } from "../../../../supabase/functions/_shared/mapEditorOps";
+import { subBiomeDefinition } from "../../../../supabase/functions/_shared/tileParcels";
 import { MICRO_PER_TILE, microKey, tileOfMicro, type Micro } from "../../../../supabase/functions/_shared/microMovement";
 import { templateSiteRole } from "../../../../supabase/functions/_shared/ruralSites";
 
-export type EditorTool = "select" | "brush" | "building" | "road";
+export type EditorTool = "select" | "brush" | "building" | "road" | "army";
+/** Somebody objects can be added for: a human seat, an AI faction or a neutral city. */
+export type EditorOwner = { key: string; label: string; neutral: boolean };
+export type EditorArmyOnTile = { owner: string; men: number; parcelIndex: number | null };
+export const ownerLabel = (key: string, cityName?: string) => key.startsWith("Neutral:") ? `${cityName || key.slice(8)} (neutrální město)` : key;
 export type EditorTemplate = { id: string; name: string; category: string; description: string; effects: unknown };
 export type EditorParcel = { cityId: string; cityName: string; owner: string | null; status: string; claimKind: string | null; buildable: boolean; capacity: number; used: number };
 export type MicroInfo = {
@@ -27,6 +32,9 @@ type Options = {
   parcelAt: (m: Micro) => EditorParcel | null;
   isPassable: (cell: SubRoadCell) => boolean;
   templates: EditorTemplate[];
+  /** Owners of the cities on the map; neutral cities are owners too although they hold no seat. */
+  cityOwners: Array<{ owner: string; cityName: string }>;
+  armiesAt: (gridX: number, gridY: number) => EditorArmyOnTile[];
   subBiomeLabel: (key: string) => string;
   onApplied: () => Promise<void>;
 };
@@ -53,7 +61,9 @@ export function useMapEditor(o: Options) {
   const [brushSize, setBrushSize] = useState(1);
   const [templateId, setTemplateId] = useState<string | null>(null);
   const [roadLevel, setRoadLevel] = useState(1);
-  const [roadOwner, setRoadOwner] = useState(o.playerName);
+  const [owner, setOwner] = useState(o.playerName);
+  const [armyName, setArmyName] = useState("");
+  const [armyUnits, setArmyUnits] = useState<Record<string, number>>({ MILITIA: 200 });
   const [roadTrace, setRoadTrace] = useState<SubRoadCell[]>([]);
   const [selected, setSelected] = useState<Micro | null>(null);
   const [hover, setHover] = useState<Micro | null>(null);
@@ -75,6 +85,14 @@ export function useMapEditor(o: Options) {
     },
   });
 
+  const owners = useMemo((): EditorOwner[] => {
+    const cityOf = new Map(o.cityOwners.map(c => [c.owner, c.cityName]));
+    const keys = [...new Set([o.playerName, ...players, ...o.cityOwners.map(c => c.owner)])].filter(Boolean);
+    return keys.map(key => ({ key, label: ownerLabel(key, cityOf.get(key)), neutral: key.startsWith("Neutral:") }))
+      .sort((a, b) => Number(a.neutral) - Number(b.neutral) || a.label.localeCompare(b.label, "cs"));
+  }, [players, o.cityOwners, o.playerName]);
+  const ownerName = owners.find(x => x.key === owner)?.label ?? owner;
+
   const terrain = useMemo(() => draftTerrain(draft), [draft]);
   const operations = useMemo(() => flattenDraft(draft), [draft]);
   // One request id per draft content: retrying the same save can never write twice.
@@ -83,6 +101,8 @@ export function useMapEditor(o: Options) {
   const effectiveSubBiome = useCallback((m: Micro) => terrain.get(microKey(m))?.subBiome ?? opts.current.baseSubBiome(m), [terrain]);
   const draftBuildings = useMemo(() => operations.filter((op): op is Extract<EditorOp, { kind: "place_building" }> => op.kind === "place_building"), [operations]);
   const draftRoads = useMemo(() => operations.filter((op): op is Extract<EditorOp, { kind: "build_road" }> => op.kind === "build_road"), [operations]);
+  const draftArmies = useMemo(() => operations.filter((op): op is Extract<EditorOp, { kind: "place_army" }> => op.kind === "place_army"), [operations]);
+  const armyMen = useMemo(() => ARMY_UNIT_TYPES.reduce((sum, type) => sum + Math.max(0, Math.floor(armyUnits[type] || 0)), 0), [armyUnits]);
   const template = o.templates.find(t => t.id === templateId) ?? null;
 
   const cancelGesture = useCallback(() => {
@@ -115,9 +135,34 @@ export function useMapEditor(o: Options) {
 
   const finishRoad = useCallback(() => {
     if (roadTrace.length < 2) { setNotice("Cesta potřebuje alespoň dvě sousední políčka."); return; }
-    setDraft(d => pushStep(d, `Cesta (${roadTrace.length} políček) · ${roadOwner}`, [{ kind: "build_road", tempId: crypto.randomUUID(), owner: roadOwner, level: roadLevel, subPath: roadTrace }]));
+    setDraft(d => pushStep(d, `Cesta (${roadTrace.length} políček) · ${ownerName}`, [{ kind: "build_road", tempId: crypto.randomUUID(), owner, level: roadLevel, subPath: roadTrace }]));
     setRoadTrace([]); setNotice(null);
-  }, [roadTrace, roadOwner, roadLevel]);
+  }, [roadTrace, owner, ownerName, roadLevel]);
+
+  /** Same rules the server repeats: passable land, own large square only, 200 men per micro square. */
+  const placeArmy = useCallback((m: Micro) => {
+    const t = tileOfMicro(m);
+    const units = ARMY_UNIT_TYPES.map(type => ({ type: type as string, men: Math.max(0, Math.floor(armyUnits[type] || 0)) })).filter(u => u.men > 0);
+    const men = units.reduce((sum, u) => sum + u.men, 0);
+    const sub = opts.current.baseSubBiome(m);
+    const here = [
+      ...opts.current.armiesAt(t.gridX, t.gridY),
+      ...draftArmies.filter(a => a.gridX === t.gridX && a.gridY === t.gridY).map(a => ({ owner: a.owner, men: a.units.reduce((sum, u) => sum + u.men, 0), parcelIndex: a.parcelIndex as number | null })),
+    ];
+    const foreign = [...new Set(here.filter(a => a.owner !== owner).map(a => a.owner))];
+    const before = here.reduce((sum, a) => sum + a.men, 0);
+    const reason = !men ? "Nejdřív v paletě zadej počty mužů."
+      : sub == null ? "Tady armáda stát nemůže: políčko leží mimo mapu."
+      : !opts.current.isPassable(subOfMicro(m)) ? "Tady armáda stát nemůže: moře nebo neprůchodné pole."
+      : subBiomeDefinition(sub)?.water ? "Tady armáda stát nemůže: vodní políčko."
+      : foreign.length ? `Na tomto poli už stojí armáda jiného vlastníka (${foreign.join(", ")}). Postav ji na sousední pole.`
+      : here.some(a => a.parcelIndex === t.parcelIndex) ? "Na tomto políčku už táboří jiná armáda."
+      : before + men > EDITOR_TILE_MAX_MEN ? `Pole unese nejvýš ${EDITOR_TILE_MAX_MEN} mužů (200 na políčko); už jich tu je ${before}.` : null;
+    if (reason) { setNotice(reason); return; }
+    const name = armyName.trim() || `Armáda ${ownerName}`.slice(0, 60);
+    setDraft(d => pushStep(d, `${name} (${men} mužů) · ${ownerName}`, [{ kind: "place_army", tempId: crypto.randomUUID(), owner, name, gridX: t.gridX, gridY: t.gridY, parcelIndex: t.parcelIndex, units }]));
+    setNotice(null);
+  }, [armyUnits, armyName, owner, ownerName, draftArmies]);
 
   const placeBuilding = useCallback((m: Micro) => {
     if (!template) { setNotice("Nejdřív v paletě vyber stavbu."); return; }
@@ -125,6 +170,7 @@ export function useMapEditor(o: Options) {
     if (blocked) { setNotice(blocked); return; }
     const parcel = opts.current.parcelAt(m);
     const reason = !parcel ? "Tady stavět nelze: políčko nepatří žádnému městu."
+      : parcel.owner !== owner ? `Parcela patří městu ${parcel.cityName} (${ownerLabel(parcel.owner ?? "nikdo", parcel.cityName)}). Nahoře v paletě přepni „Přidávám za“.`
       : parcel.claimKind === "worked" ? "Tady stavět nelze: městská stavba nepatří na využívanou půdu."
       : !["claimed", "occupied"].includes(parcel.status) ? "Tady stavět nelze: parcela není držena městem."
       : !parcel.buildable ? "Tady stavět nelze: parcela je nezastavitelná."
@@ -134,7 +180,7 @@ export function useMapEditor(o: Options) {
     const t = tileOfMicro(m);
     setDraft(d => pushStep(d, `${template.name} · ${parcel!.cityName}`, [{ kind: "place_building", tempId: crypto.randomUUID(), cityId: parcel!.cityId, gridX: t.gridX, gridY: t.gridY, parcelIndex: t.parcelIndex, templateId: template.id }]));
     setNotice(null);
-  }, [template, draftBuildings]);
+  }, [template, draftBuildings, owner]);
 
   const commitStroke = useCallback((micros: Micro[]) => {
     let skipped = 0; const ops: EditorOp[] = [];
@@ -181,7 +227,8 @@ export function useMapEditor(o: Options) {
     else if (g.moved) return; // a drag in select/building mode panned the map
     else if (tool === "select") setSelected(m);
     else if (tool === "building") { setSelected(m); placeBuilding(m); }
-  }, [tool, commitStroke, placeBuilding]);
+    else if (tool === "army") { setSelected(m); placeArmy(m); }
+  }, [tool, commitStroke, placeBuilding, placeArmy]);
 
   const pointerLost = useCallback((e: { pointerId: number }) => { pointers.current.delete(e.pointerId); cancelGesture(); setHover(null); }, [cancelGesture]);
 
@@ -225,7 +272,8 @@ export function useMapEditor(o: Options) {
 
   return {
     tool, setTool, draft, operations, terrain, brush, setBrush, brushSize, setBrushSize, templateId, setTemplateId, template,
-    roadLevel, setRoadLevel, roadOwner, setRoadOwner, roadTrace, setRoadTrace, finishRoad, players,
+    roadLevel, setRoadLevel, owner, setOwner, owners, ownerName, roadTrace, setRoadTrace, finishRoad, players,
+    armyName, setArmyName, armyUnits, setArmyUnits, armyMen, draftArmies,
     selected, setSelected, hover, stroke, notice, setNotice, review, busy, spaceHeld, capturesDrag,
     draftBuildings, draftRoads, effectiveSubBiome,
     pointerDown, pointerMove, pointerUp, pointerLost, undo, redo, discard,

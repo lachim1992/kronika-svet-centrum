@@ -2053,12 +2053,16 @@ export default function IsometricSquareMap({ sessionId, playerName, currentTurn 
     const t = tileOfMicro(m); const tile = tileByCell.get(cellKey(t.gridX, t.gridY));
     return tile ? subBiomesOf(tile, t.gridX, t.gridY).find(spec => spec.parcelIndex === t.parcelIndex)?.subBiome ?? null : null;
   }, [tileByCell, subBiomesOf]);
+  const editorCityOwners = useMemo(() => cities.filter(city => city.owner_player).map(city => ({ owner: city.owner_player, cityName: city.name })), [cities]);
   const editor = useMapEditor({
     active: editorActive, sessionId, currentTurn: currentTurn ?? 0, playerName,
     baseSubBiome: editorBaseSubBiome,
     parcelAt: m => editorParcelByMicro.get(microKey(m)) ?? null,
     isPassable: cell => { const tile = tileByCell.get(cellKey(cell.gridX, cell.gridY)); return !!tile && tile.is_passable !== false && tile.biome_family !== "sea"; },
     templates: buildingTemplates,
+    cityOwners: editorCityOwners,
+    armiesAt: (gridX, gridY) => armies.filter(army => { const cell = entityCell(army); return cell.a === gridX && cell.b === gridY; })
+      .map(army => ({ owner: army.player_name, men: Number(army.soldiers) || 0, parcelIndex: army.parcel_index ?? null })),
     subBiomeLabel: key => SUB_BIOME_LABEL[key] || key,
     onApplied: async () => { staticTerrainCache.delete(sessionId); await load(); },
   });
@@ -2612,7 +2616,7 @@ export default function IsometricSquareMap({ sessionId, playerName, currentTurn 
               </g>;
             })}
           </g>}
-          {editorActive && <MapEditorSvgLayer editor={editor} tileSize={TILE_SIZE} subBiomeColor={key => SUB_BIOME_COLOR[key] || "var(--map-plains)"} buildable={editorBuildable} />}
+          {editorActive && <MapEditorSvgLayer editor={editor} tileSize={TILE_SIZE} subBiomeColor={key => SUB_BIOME_COLOR[key] || "var(--map-plains)"} buildable={editorBuildable.filter(m => editorParcelByMicro.get(microKey(m))?.owner === editor.owner)} />}
         </g>
 
       </svg>

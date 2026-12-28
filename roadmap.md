@@ -727,3 +727,14 @@ Plán: `.lovable/plan/atlas.md` (původní `.lovable/plan.md` obnoven z 166e9b1d
 - [ ] NEOVĚŘENO: reálný dopad nové stavby/cesty po dalším tahu (test nesmí posunout živou hru).
 - [ ] Mimo Blok 1: voda/makroterén, vesnice/ložiska, předvolby, armády, kopie světa a vlastní obsah (Bloky 2–4).
 - [ ] Otevřeno mimo tento zásah: JV72O7 má current_turn=3, resolving_turn=4; editor zámek správně respektuje, neobnovoval jej.
+
+
+## Uzavírání tahu a editor — vlastníci a armády (2026-12-28)
+- [x] JV72O7: tah 3 dokončen, hra je v roce 4.
+- [x] Zaseknutý tah se po 8 minutách bez známky života dá bezpečně převzít; tlačítko „Dokončit rozpracovaný tah“.
+- [x] Uzavření tahu běží po krocích v samostatných workerech; volat ho smí jen člen hry.
+- [ ] NEOVĚŘENO naostro: celý tah přes nové kroky (čeká na svolení odehrát jeden tah v JV72O7).
+- [x] Editor: volba „Přidávám za“ (hráči, AI frakce, neutrální města) pro cesty, armády a kontrolu staveb.
+- [x] Editor: nástroj Armáda na přesné políčko se složením jednotek, limit 7 200 mužů na pole.
+- [ ] NEOVĚŘENO: uložení armády do hostované hry (ověřen jen náhled a uložení na izolované databázi).
+- [ ] Zbývá z editoru: úprava/mazání objektů, přesun armád a generálové, voda a makroterén, území, zakládání měst a vesnic, ložiska, předvolby, kopie světa, vlastní obsah.

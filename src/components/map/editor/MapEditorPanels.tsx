@@ -2,7 +2,7 @@
 // inspector share one bottom sheet. Every control here either works or states why it cannot.
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertTriangle, Brush, Check, ChevronDown, ChevronUp, Hammer, Loader2, MousePointer2, Redo2, Route, Search, Undo2, X } from "lucide-react";
+import { AlertTriangle, Brush, Check, ChevronDown, ChevronUp, Hammer, Loader2, MousePointer2, Redo2, Route, Search, Swords, Undo2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -10,6 +10,8 @@ import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFoo
 import { useIsMobile } from "@/hooks/use-mobile";
 import { landSubBiomeKeys } from "../../../../supabase/functions/_shared/tileParcels";
 import type { Micro } from "../../../../supabase/functions/_shared/microMovement";
+import { ARMY_UNIT_TYPES, EDITOR_TILE_MAX_MEN } from "../../../../supabase/functions/_shared/mapEditorOps";
+import { UNIT_TYPE_LABELS } from "../../../../supabase/functions/_shared/unitTypes";
 import { templateBlockReason, type EditorTemplate, type EditorTool, type MapEditor, type MicroInfo } from "./useMapEditor";
 
 type Props = {
@@ -24,6 +26,7 @@ const TOOLS: Array<{ id: EditorTool; label: string; icon: typeof Brush; hint: st
   { id: "brush", label: "Štětec", icon: Brush, hint: "Tažením maluješ mikroterén. Alt + klik nabere terén pod kurzorem. Mapu posuneš mezerníkem + tažením nebo dvěma prsty." },
   { id: "building", label: "Stavba", icon: Hammer, hint: "Vyber stavbu a klikni na zvýrazněnou parcelu města." },
   { id: "road", label: "Cesta", icon: Route, hint: "Klikáním nebo tažením vyznač trasu, pak ji dokonči." },
+  { id: "army", label: "Armáda", icon: Swords, hint: "Zadej složení a klikni na políčko, kde má armáda tábořit." },
 ];
 const CATEGORY: Record<string, string> = { economic: "Hospodářství", cultural: "Kultura", infrastructure: "Infrastruktura", military: "Vojenství" };
 const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
@@ -47,7 +50,11 @@ export default function MapEditorPanels({ editor, sessionId, worldName, currentT
   const tool = TOOLS.find(t => t.id === editor.tool)!;
 
   const palette = <div className="space-y-3 text-sm">
-    <div className="grid grid-cols-4 gap-1">
+    <label className="block text-xs text-muted-foreground">Přidávám za
+      <Select value={editor.owner} onValueChange={editor.setOwner}>
+        <SelectTrigger className="mt-1" aria-label="Přidávám za"><SelectValue /></SelectTrigger>
+        <SelectContent className="z-[70]">{editor.owners.map(o => <SelectItem key={o.key} value={o.key}>{o.label}</SelectItem>)}</SelectContent></Select></label>
+    <div className="grid grid-cols-5 gap-1">
       {TOOLS.map(t => <Button key={t.id} size="sm" variant={editor.tool === t.id ? "default" : "outline"} className="h-auto flex-col gap-0.5 px-1 py-1.5 text-[11px]"
         aria-pressed={editor.tool === t.id} onClick={() => editor.setTool(t.id)}><t.icon className="h-4 w-4" />{t.label}</Button>)}
     </div>
@@ -79,16 +86,30 @@ export default function MapEditorPanels({ editor, sessionId, worldName, currentT
       <label className="block text-xs text-muted-foreground">Typ cesty
         <Select value={String(editor.roadLevel)} onValueChange={v => editor.setRoadLevel(Number(v))}>
           <SelectTrigger className="mt-1" aria-label="Typ cesty"><SelectValue /></SelectTrigger>
-          <SelectContent><SelectItem value="1">Stezka</SelectItem><SelectItem value="2">Dlážděná cesta</SelectItem></SelectContent></Select></label>
-      <label className="block text-xs text-muted-foreground">Vlastník
-        <Select value={editor.roadOwner} onValueChange={editor.setRoadOwner}>
-          <SelectTrigger className="mt-1" aria-label="Vlastník cesty"><SelectValue /></SelectTrigger>
-          <SelectContent>{[...new Set([editor.roadOwner, ...editor.players])].map(p => <SelectItem key={p} value={p}>{p}</SelectItem>)}</SelectContent></Select></label>
+          <SelectContent className="z-[70]"><SelectItem value="1">Stezka</SelectItem><SelectItem value="2">Dlážděná cesta</SelectItem></SelectContent></Select></label>
+      <p className="text-xs">Vlastník cesty: <span className="font-medium">{editor.ownerName}</span></p>
       <p className="text-xs">Trasa: {editor.roadTrace.length} políček</p>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button size="sm" disabled={editor.roadTrace.length < 2} onClick={editor.finishRoad}><Check className="mr-1 h-4 w-4" />Dokončit cestu</Button>
         <Button size="sm" variant="outline" disabled={!editor.roadTrace.length} onClick={() => editor.setRoadTrace([])}>Zrušit trasu</Button>
       </div>
+    </div>}
+    {editor.tool === "army" && <div className="space-y-2">
+      <label className="block text-xs text-muted-foreground">Název armády
+        <Input className="mt-1" aria-label="Název armády" maxLength={60} placeholder={`Armáda ${editor.ownerName}`} value={editor.armyName} onChange={e => editor.setArmyName(e.target.value)} /></label>
+      <div className="grid grid-cols-[1fr_5rem] items-center gap-x-2 gap-y-1">
+        {ARMY_UNIT_TYPES.map(type => <label key={type} className="contents text-xs">
+          <span>{UNIT_TYPE_LABELS[type] ?? type}</span>
+          <Input type="number" inputMode="numeric" min={0} max={EDITOR_TILE_MAX_MEN} step={20} className="h-7 px-2 text-right text-xs" aria-label={`${UNIT_TYPE_LABELS[type] ?? type} — počet mužů`}
+            value={editor.armyUnits[type] || ""} placeholder="0"
+            onChange={e => editor.setArmyUnits(u => ({ ...u, [type]: Math.max(0, Math.min(EDITOR_TILE_MAX_MEN, Math.floor(Number(e.target.value) || 0))) }))} /></label>)}
+      </div>
+      <p className={`text-xs ${editor.armyMen > EDITOR_TILE_MAX_MEN ? "text-destructive" : ""}`}>Celkem: {editor.armyMen} mužů · za {editor.ownerName}</p>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" onClick={() => editor.setArmyUnits(Object.fromEntries(ARMY_UNIT_TYPES.map(t => [t, 40])))}>Každý druh po 40</Button>
+        <Button size="sm" variant="outline" onClick={() => editor.setArmyUnits({})}>Vynulovat</Button>
+      </div>
+      <p className="text-xs text-muted-foreground">Na jedno velké pole se vejde nejvýš {EDITOR_TILE_MAX_MEN} mužů (200 na políčko) a jen armády jednoho vlastníka.</p>
     </div>}
     {editor.draft.steps.length > 0 && <div><p className="mb-1 text-xs font-semibold">Kroky návrhu</p>
       <ol className="max-h-28 space-y-0.5 overflow-y-auto text-xs text-muted-foreground">{editor.draft.steps.map((s, i) => <li key={s.id}>{i + 1}. {s.label}</li>)}</ol></div>}
@@ -99,6 +120,8 @@ export default function MapEditorPanels({ editor, sessionId, worldName, currentT
     { label: "Stavba města", reason: !info.parcel ? "políčko nepatří žádnému městu" : info.parcel.claimKind === "worked" ? "využívaná půda — venkovské provozy přijdou v další etapě"
       : !info.parcel.buildable ? "nezastavitelné" : info.parcel.used >= info.parcel.capacity ? "parcela je plná" : null },
     { label: "Cesta", reason: !info.tile ? "mimo mapu" : !info.tile.passable || info.tile.biome === "sea" ? "moře nebo neprůchodné pole" : null },
+    { label: "Armáda", reason: !info.tile ? "mimo mapu" : !info.tile.passable || info.tile.biome === "sea" ? "moře nebo neprůchodné pole"
+      : info.subBiome && ["open_water", "river_channel", "lake"].includes(info.subBiome) ? "vodní políčko" : null },
   ];
   const inspector = <div className="space-y-3 text-sm">
     {!info && <p className="text-xs text-muted-foreground">Nástrojem Výběr klikni na políčko mapy. Uvidíš vše, co na něm leží, a co sem lze přidat.</p>}
@@ -165,8 +188,8 @@ export default function MapEditorPanels({ editor, sessionId, worldName, currentT
 
     {!isMobile && <footer className="map-floating-control pointer-events-auto absolute bottom-3 left-1/2 flex max-w-[min(70vw,760px)] -translate-x-1/2 flex-wrap items-center gap-x-3 gap-y-0.5 px-3 py-1.5 text-xs">
       <span>{editor.hover ? `Políčko ${editor.hover.x}, ${editor.hover.y}` : "Najeď na mapu"}</span>
-      <span className="text-muted-foreground">{tool.label}{editor.tool === "brush" ? ` · ${subBiomeLabel(editor.brush)} · ${editor.brushSize}×${editor.brushSize}` : ""}{editor.tool === "building" && editor.template ? ` · ${editor.template.name}` : ""}</span>
-      {(editor.tool === "building" || editor.tool === "road") && <span className="text-muted-foreground">Zásah správce: bez nákladů, hotovo ihned.</span>}
+      <span className="text-muted-foreground">{tool.label}{editor.tool === "brush" ? ` · ${subBiomeLabel(editor.brush)} · ${editor.brushSize}×${editor.brushSize}` : ""}{editor.tool === "building" && editor.template ? ` · ${editor.template.name}` : ""}{editor.tool === "army" ? ` · ${editor.armyMen} mužů` : ""} · za {editor.ownerName}</span>
+      {(editor.tool === "building" || editor.tool === "road" || editor.tool === "army") && <span className="text-muted-foreground">Zásah správce: bez nákladů, hotovo ihned.</span>}
       {editor.notice && <span role="status" className="basis-full text-primary">{editor.notice}</span>}
     </footer>}
 

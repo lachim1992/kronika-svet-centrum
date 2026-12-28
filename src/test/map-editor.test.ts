@@ -158,3 +158,49 @@ describe("D — road", () => {
     expect("error" in plan ? plan.error : plan.cost.gold).toBeGreaterThan(0);
   });
 });
+
+describe("H — armies and owners", () => {
+  const army = (n: number, index: number, units: Array<[string, number]>, owner = "Player", x = 0): EditorOp =>
+    ({ kind: "place_army", tempId: T(n), owner, name: `Armáda ${n}`, gridX: x, gridY: 0, parcelIndex: index, units: units.map(([type, men]) => ({ type, men })) });
+  const base = { sessionId: S, requestId: R, expectedTurn: 3, mode: "preview" };
+  it("accepts a typed army and rejects unknown, repeated or empty unit rows", () => {
+    expect("error" in parseEditorRequest({ ...base, operations: [army(1, 3, [["MILITIA", 200], ["ARCHERS", 40]])] })).toBe(false);
+    for (const units of [[["DRAGONS", 10]], [["MILITIA", 10], ["MILITIA", 10]], [["MILITIA", 0]], []] as Array<Array<[string, number]>>)
+      expect("error" in parseEditorRequest({ ...base, operations: [army(1, 3, units)] })).toBe(true);
+    expect("error" in parseEditorRequest({ ...base, operations: [{ ...army(1, 3, [["MILITIA", 10]]), name: "  " }] })).toBe(true);
+  });
+  it("men and strength follow the composition, with the catalogue's recruit morale", () => {
+    const r = planEditorBatch(S, [army(1, 3, [["MILITIA", 400], ["HEAVY_CAVALRY", 100]])], world([]));
+    expect(r.issues).toEqual([]);
+    const a = r.plan.armies[0];
+    expect(a.soldiers).toBe(500);
+    expect(a.composition.reduce((n, c) => n + c.manpower, 0)).toBe(a.soldiers);
+    expect(a.morale).toBe(58); // (400×55 + 100×70) / 500
+    expect(a.power).toBe(Math.round((400 * 1.0 + 100 * 3.0) * (0.5 + 0.58 * 0.7)));
+    expect(a).toMatchObject({ formation_type: "ARMY", grid_x: 0, grid_y: 0, parcel_index: 3, owner_player: "Player" });
+    expect(planEditorBatch(S, [army(1, 3, [["LIGHT_CAVALRY", 80]])], world([])).plan.armies[0].formation_type).toBe("CAVALRY");
+  });
+  it("respects the 7200-men square including men already there and earlier armies of the batch", () => {
+    const there = world([], { armies: [{ id: "a", player_name: "Player", soldiers: 7000, grid_x: 0, grid_y: 0, parcel_index: 9 }] });
+    expect(planEditorBatch(S, [army(1, 3, [["MILITIA", 200]])], there).issues).toEqual([]);
+    expect(planEditorBatch(S, [army(1, 3, [["MILITIA", 201]])], there).issues[0].message).toMatch(/nejvýš 7200 mužů.*už jich tu je 7000/);
+    const two = planEditorBatch(S, [army(1, 3, [["MILITIA", 150]]), army(2, 4, [["MILITIA", 100]])], there);
+    expect(two.plan.armies).toHaveLength(1); expect(two.issues[0]).toMatchObject({ opIndex: 1 });
+    expect(planEditorBatch(S, [army(1, 9, [["MILITIA", 10]])], there).issues[0].message).toMatch(/už táboří jiná armáda/);
+  });
+  it("blocks the sea, the map edge, another owner's square and an unknown owner", () => {
+    expect(planEditorBatch(S, [army(1, 3, [["MILITIA", 10]], "Player", 2)], world([])).issues[0].message).toMatch(/na moři/);
+    expect(planEditorBatch(S, [army(1, 3, [["MILITIA", 10]], "Player", 9)], world([])).issues[0].message).toMatch(/mimo mapu/);
+    expect(planEditorBatch(S, [army(1, 3, [["MILITIA", 10]], "Cizinec")], world([])).issues[0].message).toMatch(/v této hře není/);
+    const foe = world([], { armies: [{ id: "a", player_name: "Soupeř", soldiers: 200, grid_x: 0, grid_y: 0, parcel_index: 9 }] });
+    expect(planEditorBatch(S, [army(1, 3, [["MILITIA", 10]])], foe).issues[0].message).toMatch(/jiného vlastníka \(Soupeř\)/);
+    const wet = world([parcel(0, 0, 3, { sub_biome: "river_channel" })]);
+    expect(planEditorBatch(S, [army(1, 3, [["MILITIA", 10]])], wet).issues[0].message).toMatch(/vodním políčku/);
+  });
+  it("a neutral city owner may own a road and an army", () => {
+    const w = world([], { players: new Set(["Player", "Neutral:wheat"]) });
+    const r = planEditorBatch(S, [road([[0, 0, 4, 2], [0, 0, 5, 2], [1, 0, 0, 2], [1, 0, 1, 2]], "Neutral:wheat"), army(1, 3, [["SPEARMEN", 120]], "Neutral:wheat")], w);
+    expect(r.issues).toEqual([]);
+    expect(r.plan.roads[0].owner_player).toBe("Neutral:wheat"); expect(r.plan.armies[0].owner_player).toBe("Neutral:wheat");
+  });
+});

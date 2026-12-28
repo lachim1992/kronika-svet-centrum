@@ -14523,6 +14523,10 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      editor_owner_exists: {
+        Args: { p_owner: string; p_session: string }
+        Returns: boolean
+      }
       end_story_session: { Args: { p_session: string }; Returns: Json }
       execute_financial_command: {
         Args: {

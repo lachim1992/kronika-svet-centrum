@@ -50,6 +50,13 @@ export default function MapEditorSvgLayer({ editor, tileSize, subBiomeColor, bui
         <rect x={p.x - 2.6} y={p.y - 4.4} width={5.2} height={4.4} rx={.6} fill="hsl(var(--primary))" stroke="hsl(var(--primary-foreground))" strokeWidth={.5} />
         <path d={`M${p.x - 3.2} ${p.y - 4.2} L${p.x} ${p.y - 7} L${p.x + 3.2} ${p.y - 4.2} Z`} fill="hsl(var(--primary))" stroke="hsl(var(--primary-foreground))" strokeWidth={.5} />
       </g>; })}
+    {editor.draftArmies.map(a => { const p = center(microOf(a.gridX, a.gridY, a.parcelIndex));
+      return <g key={a.tempId} data-editor-draft-army pointerEvents="none">
+        <line x1={p.x} y1={p.y} x2={p.x} y2={p.y - 8} stroke="hsl(var(--primary-foreground))" strokeWidth={1.4} />
+        <line x1={p.x} y1={p.y} x2={p.x} y2={p.y - 8} stroke="hsl(var(--primary))" strokeWidth={.7} />
+        <path d={`M${p.x} ${p.y - 8} L${p.x + 5} ${p.y - 6.4} L${p.x} ${p.y - 4.6} Z`} fill="hsl(var(--primary))" stroke="hsl(var(--primary-foreground))" strokeWidth={.5} />
+        <text x={p.x} y={p.y + 4} textAnchor="middle" fontSize={3.2} fill="hsl(var(--primary-foreground))" stroke="hsl(var(--background))" strokeWidth={.6} paintOrder="stroke">{a.name}</text>
+      </g>; })}
     {editor.hover && <polygon points={diamond(editor.hover)} fill="none" stroke="var(--map-focus)" strokeWidth={.6} opacity={.7} pointerEvents="none" />}
     {editor.selected && <polygon data-editor-selected points={diamond(editor.selected)} fill="hsl(var(--primary) / .15)" stroke="var(--map-focus)" strokeWidth={1.2} pointerEvents="none" />}
     {issues.map((issue, i) => <polygon key={`i${i}`} points={diamond(issue.micro!)} fill="hsl(var(--destructive) / .3)"

@@ -219,3 +219,15 @@ Fyzická spotřeba železa pro stavby přes capex kontrakt goodsEconomy (iron ja
 - `_shared/roadPlan.ts` is extracted from BUILD_ROAD_PATH and shared with editor planning. New completed roads become canonical `road_projects`/`road_segments`; canonical trade is recomputed only by the normal chain/turn. Rural extraction editor operations are explicitly blocked pending survey/deposit support.
 - Actual tests: 87 passed (27 editor rules, 9 PGlite SQL integration, 4 real edge handler, 47 existing targeted). Platform build OK. Browser fixture save/refetch/reload and mobile; live JV72O7 open/close and resolving-turn rejection only. No live game mutations or next-turn execution.
 - Applied editor migrations 0067/0068; deployed editor-apply and command-dispatch. Frontend not published. Remaining: hosted isolated session full save/reload/next-turn acceptance. Precise next editor task: isolated test-world support so acceptance can exercise the canonical turn without touching a live session.
+
+
+## 2026-12-28 — JV72O7 turn 3 recovery, staged turn resolution, editor owners/armies
+- Cause found in data (logs of the failed run had expired): turn 3 journaled world..physical, goods and world_layer within 49 s, then no realm reached fiscal and the guard stayed `running` — the worker was killed by the platform, so its failure handler never ran. Resuming in a fresh worker finished fiscal + snapshot in 25 s (17/17, no failures). Exact limit (CPU or memory) NOT confirmed.
+- Changed: `supabase/migrations/20261228220000_stale_turn_takeover.sql` (applied as drizzle 0069), `supabase/functions/commit-turn/index.ts` (staged hand-off after physical and goods, session authorization, 8-minute window), `supabase/functions/commit-turn/AGENTS.md`, `src/hooks/useNextTurn.ts`, `src/pages/Dashboard.tsx` ("Dokončit rozpracovaný tah").
+- No economy formula changed; process-turn untouched.
+- Tests run: turn-takeover-db 6/6 (isolated PostgreSQL), next-turn-conflict 3/3, plus the suites listed in the final report of this turn.
+- Live: JV72O7 is at turn 4, resolving_turn null, guard completed; all 17 realms at last_processed_turn 4. commit-turn deployed; anonymous call 401, member with a stale expected turn 409 before anything starts, forged stage token 403.
+- NOT verified live: a complete turn through the new staged hand-off (needs one real turn in a game).
+- Remaining gaps: compute-economy-flow, preview-economy and ai-faction-turn still load the whole ledger; the client waits at most 2 minutes for a turn.
+- Next task: play one real turn in JV72O7 and read the three stage log lines (`stage 'physical' done`, `stage 'goods' done`, `DONE`); if a stage still dies, measure that stage alone.
+- Editor: see `docs/operations/map-editor-block1.md`, section "Owner choice and armies".

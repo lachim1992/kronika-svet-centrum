@@ -9,6 +9,7 @@ import { parseEditorRequest, type EditorOp } from "../_shared/mapEditorOps.ts";
 import { generateTileParcels, TILE_PARCEL_COUNT } from "../_shared/tileParcels.ts";
 import { parseRoadPath, roadTileBounds } from "../_shared/roadPlan.ts";
 import { parcelKey, planEditorBatch, type EditorWorld, type ParcelRow } from "./plan.ts";
+import { syncRealmMilitaryLedger } from "../_shared/manpower.ts";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
@@ -29,8 +30,9 @@ const asTerrain = (row: any) => ({ biome_family: row.biome_family, elevation: ro
 async function loadWorld(db: any, sessionId: string, operations: EditorOp[]): Promise<EditorWorld> {
   const cells = new Map<string, { x: number; y: number; paint: boolean }>();
   const want = new Set<string>(); // tiles needed for rules
-  const cityIds = new Set<string>(); const templateIds = new Set<string>();
+  const cityIds = new Set<string>(); const templateIds = new Set<string>(); const armyCells = new Set<string>();
   for (const op of operations) {
+    if (op.kind === "place_army") { want.add(`${op.gridX},${op.gridY}`); armyCells.add(`${op.gridX},${op.gridY}`); continue; }
     if (op.kind === "build_road") {
       const road = parseRoadPath({ subPathCells: op.subPath, level: op.level });
       if (!("error" in road)) {
@@ -52,6 +54,21 @@ async function loadWorld(db: any, sessionId: string, operations: EditorOp[]): Pr
     db.from("game_players").select("player_name").eq("session_id", sessionId).order("player_name"),
   ]);
   for (const r of [cityRes, templateRes, playerRes]) if (r.error) throw r.error;
+  // Owners an object may be added for: human seats, AI factions and neutral city owners.
+  const [factionRes, ownerCityRes] = await Promise.all([
+    db.from("ai_factions").select("faction_name").eq("session_id", sessionId).order("faction_name"),
+    fetchAll((from, to) => db.from("cities").select("id, owner_player").eq("session_id", sessionId).order("id").range(from, to)).then(data => ({ data, error: null })),
+  ]);
+  if (factionRes.error) throw factionRes.error;
+  const owners = new Set<string>([...(playerRes.data || []).map((p: any) => String(p.player_name)),
+    ...(factionRes.data || []).map((f: any) => String(f.faction_name)),
+    ...(ownerCityRes.data || []).map((c: any) => c.owner_player).filter(Boolean).map(String)]);
+  const armies = armyCells.size
+    ? (await fetchAll((from, to) => db.from("military_stacks").select("id, name, player_name, soldiers, grid_x, grid_y, hex_q, hex_r, parcel_index")
+        .eq("session_id", sessionId).eq("is_active", true).eq("is_deployed", true).order("id").range(from, to)))
+        .map((a: any) => ({ id: a.id, name: a.name, player_name: a.player_name, soldiers: Number(a.soldiers) || 0, grid_x: a.grid_x ?? a.hex_q, grid_y: a.grid_y ?? a.hex_r, parcel_index: a.parcel_index }))
+        .filter((a: any) => armyCells.has(`${a.grid_x},${a.grid_y}`))
+    : [];
   for (const c of cityRes.data || []) want.add(`${c.grid_x ?? c.province_q},${c.grid_y ?? c.province_r}`);
 
   // Tiles by bounding box of everything the rules read (paged; never a silent 1000-row cut).
@@ -107,7 +124,7 @@ async function loadWorld(db: any, sessionId: string, operations: EditorOp[]): Pr
     parcels, usedSlots, tiles, roadSegments, cityBuildings,
     cities: new Map((cityRes.data || []).map((c: any) => [c.id, c])),
     templates: new Map((templateRes.data || []).map((t: any) => [t.id, t])),
-    players: new Set((playerRes.data || []).map((p: any) => String(p.player_name))),
+    players: owners, armies,
   };
 }
 
@@ -141,7 +158,7 @@ Deno.serve(async (req) => {
     const snapshot = {
       parcels: [...world.parcels.values()].filter(p => p.id), slots: [...world.parcels.values()].filter(p => p.id).map(p => [p.id, world.usedSlots.get(p.id!) || 0]),
       cities: [...world.cities.values()], templates: [...world.templates.values()], buildings: [...world.cityBuildings.values()].flat(),
-      tiles: world.tiles, roads: world.roadSegments, players: [...world.players].sort(),
+      tiles: world.tiles, roads: world.roadSegments, players: [...world.players].sort(), armies: world.armies || [],
     };
     const bytes = new TextEncoder().encode(JSON.stringify(snapshot));
     const fingerprint = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))).map(x => x.toString(16).padStart(2, "0")).join("");
@@ -160,7 +177,14 @@ Deno.serve(async (req) => {
         payload: { requestId, operations: operations.length }, ok: false, error: applyErr.message, rows_affected: 0 });
       return json({ ok: false, conflict, error: applyErr.message.replace(/^EDITOR_(CONFLICT|ERROR): /, "") + " Nic nebylo uloženo." }, conflict ? 409 : 400);
     }
-    return json({ ok: true, mode, turn: session.current_turn, changes, issues: [], result });
+    // HUD military fields (mobilized men, upkeep) are a projection of the stacks: refresh them for
+    // owners that keep a realm ledger. Neutral cities without one simply have nothing to refresh.
+    const militaryLedger: Record<string, string> = {};
+    for (const owner of new Set(plan.armies.map(a => a.owner_player))) {
+      try { await syncRealmMilitaryLedger(db, sessionId, owner); militaryLedger[owner] = "refreshed"; }
+      catch (e) { militaryLedger[owner] = (e as Error).message === "Realm not found" ? "no_realm" : `pending: ${(e as Error).message}`; }
+    }
+    return json({ ok: true, mode, turn: session.current_turn, changes, issues: [], result, militaryLedger });
   } catch (e) {
     if (e instanceof AuthError) return json({ ok: false, error: e.message }, e.status);
     return json({ ok: false, error: (e as Error).message }, 500);

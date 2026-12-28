@@ -32,3 +32,28 @@
 - Draft retained across closing within the mounted game, not persisted across browser refresh; refreshing before applying discards the draft and leaves game data unchanged.
 - No presets/favourites/recent content, object/region copy, rectangle/fill tools, hidden-geology editing, army editor, test-world clone or custom content. Those belong to Blocks 2–4.
 - Unrelated observation: live JV72O7 is turn 3 with resolving_turn 4 during verification. Editor refuses it; no recovery performed in this request.
+
+
+## Owner choice and armies (2026-12-28, second slice)
+
+### Delivered
+- `src/components/map/editor/{useMapEditor,MapEditorPanels,MapEditorSvgLayer}`: one "Přidávám za" picker at the top of the palette lists human seats, AI factions and neutral cities (shown by city name). It decides the owner of roads and armies; a building on a parcel of another owner is refused with the reason instead of silently changing sides, and only the chosen owner's free parcels are highlighted. New tool Armáda: name, men per unit kind (11 recruit kinds, "Každý druh po 40"), click on the exact micro square; one placed army is one undo step.
+- `_shared/mapEditorOps.ts` (`place_army`), `editor-apply/plan.ts` and `index.ts`: owners are read from game_players + ai_factions + cities; army rules are planned from loaded stacks; morale is the catalogue recruit morale weighted by men; power uses the shared `computeStackPower`. After a successful save the HUD military projection of each owner with a realm ledger is refreshed with the shared `syncRealmMilitaryLedger`.
+- Applied `drizzle/migrations/0070_map_editor_armies.sql` (source `supabase/migrations/20261228230000_map_editor_armies.sql`): `editor_owner_exists`, army guards and inserts (military_stacks, military_stack_composition, military_capacity) inside `apply_editor_batch`. Deployed editor-apply.
+- Fixed in passing: editor dropdowns opened underneath the editor layer and could not be clicked.
+
+### Army rules (preview and again under the SQL lock)
+- Owner must exist in the session. Passable land only, never sea; the client also refuses a water micro square.
+- One large square holds at most 7200 men (36 micro squares x 200), counting men already there and earlier armies of the same batch; a camp micro square is used by one army; armies of two owners never share a large square.
+- Composition must sum to the men; no cost (admin intervention). The men DO count as mobilized for the owner and pay normal upkeep.
+
+### Verification actually run
+- 14 isolated PostgreSQL tests (5 new: exact square + composition sum + retry, 7200 limit incl. same batch, foreign square / sea / wrong sum / unknown owner with full rollback, neutral + AI owners, army changed since preview) and 32 planner tests (5 new).
+- Browser, fixture map 1280x1800 and 390x844: neutral city chosen by name, foreign parcel refused, 11 kinds = 440 men drafted on micro square 8,3, taken camp and foreign square refused, road owned by the neutral city, request body checked, undo, phone sheet. The older editor browser script still passes.
+- Hosted server, JV72O7, preview mode only (reads, no write): neutral army and player army accepted; stranger, 7700 men and two owners on one square refused with the reasons above. Afterwards editor_batches = 0, military_stacks = 0, turn 4 unchanged.
+
+### Not done / not verified
+- No army was SAVED into a hosted game: the SQL save is proven on isolated PostgreSQL, the hosted path only up to preview.
+- Armies cannot yet be moved, edited, deleted or given a general in the editor; no formation choice (default line); per-micro spreading of a large army is left to the game's own footprint rule.
+- Neutral owners get no realm-ledger refresh (they keep none); their army upkeep is whatever process-turn computes for that owner.
+- Still open from the specification: water/macro terrain, territory ownership, founding cities/neutrals/villages, deposits and survey, presets and region copy, test-world copy, stock editing, diagnostics layers, custom content (Blocks 2-4), and removing or editing existing objects.

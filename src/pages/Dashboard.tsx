@@ -114,7 +114,7 @@ const Dashboard = ({ editorInitiallyOpen = false }: { editorInitiallyOpen?: bool
 
   const isMultiplayer = session?.game_mode === "tb_multi";
 
-  const { processing: turnProcessing, processNextTurn, turnProblem } = useNextTurn({
+  const { processing: turnProcessing, processNextTurn, turnProblem, resumeTurn, canResume } = useNextTurn({
     sessionId: session?.id || sessionId || "",
     currentTurn,
     playerName: myPlayerName,
@@ -422,6 +422,11 @@ const Dashboard = ({ editorInitiallyOpen = false }: { editorInitiallyOpen?: bool
           {turnProblem && (
             <div role="alert" className="border-b border-destructive/30 bg-background px-4 py-2 text-sm text-destructive">
               {turnProblem}
+              {canResume && (
+                <Button size="sm" variant="outline" className="ml-3 h-7" disabled={turnProcessing} onClick={resumeTurn}>
+                  {turnProcessing ? "Dokončuji…" : "Dokončit rozpracovaný tah"}
+                </Button>
+              )}
             </div>
           )}
           <ResourceHUD sessionId={session.id} playerName={myPlayerName} cities={cities} currentTurn={currentTurn} realm={myRealm} />

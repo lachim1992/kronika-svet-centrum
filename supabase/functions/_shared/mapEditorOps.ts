@@ -3,14 +3,21 @@
  * Pure and light: imported by the map UI, the `editor-apply` function and tests. The client never
  * names tables or SQL; it sends these operations and the server plans every row itself.
  */
-import { MICRO_PER_TILE, microOf, tileOfMicro, type Micro } from "./microMovement.ts";
+import { MAX_MEN_PER_MICRO, MICRO_PER_TILE, microOf, tileOfMicro, type Micro } from "./microMovement.ts";
+import { UNIT_TYPES as ARMY_UNIT_TYPES } from "./unitTypes.ts";
 import { subBiomeDefinition } from "./tileParcels.ts";
 import type { RoadSubCell } from "./roadPlan.ts";
 
 export type PaintMicroOp = { kind: "paint_micro"; gridX: number; gridY: number; parcelIndex: number; subBiome: string; expected: string };
 export type PlaceBuildingOp = { kind: "place_building"; tempId: string; cityId: string; gridX: number; gridY: number; parcelIndex: number; templateId: string };
 export type BuildRoadOp = { kind: "build_road"; tempId: string; owner: string; level: number; subPath: RoadSubCell[] };
-export type EditorOp = PaintMicroOp | PlaceBuildingOp | BuildRoadOp;
+export type ArmyUnit = { type: string; men: number };
+/** An army camp on one exact micro square; `owner` is a player, an AI faction or a neutral city owner. */
+export type PlaceArmyOp = { kind: "place_army"; tempId: string; owner: string; name: string; gridX: number; gridY: number; parcelIndex: number; units: ArmyUnit[] };
+export type EditorOp = PaintMicroOp | PlaceBuildingOp | BuildRoadOp | PlaceArmyOp;
+/** One large square holds 36 micro squares of at most MAX_MEN_PER_MICRO men each. */
+export const EDITOR_TILE_MAX_MEN = MICRO_PER_TILE * MICRO_PER_TILE * MAX_MEN_PER_MICRO;
+export { ARMY_UNIT_TYPES };
 export type EditorRequest = { sessionId: string; expectedTurn: number; requestId: string; mode: "preview" | "apply"; operations: EditorOp[]; stateToken?: string };
 /** One problem tied to an operation; `micro` lets the UI centre the camera on it. */
 export type EditorIssue = { opIndex: number; message: string; micro?: Micro; conflict?: boolean };
@@ -44,6 +51,17 @@ export function parseEditorRequest(body: unknown): EditorRequest | { error: stri
     } else if (raw.kind === "build_road") {
       if (!UUID.test(String(raw.tempId)) || typeof raw.owner !== "string" || !raw.owner.trim() || raw.owner.length > 80 || !Array.isArray(raw.subPath)) return { error: "Neplatná cesta" };
       operations.push({ kind: "build_road", tempId: String(raw.tempId), owner: raw.owner, level: Number(raw.level) || 1, subPath: raw.subPath });
+    } else if (raw.kind === "place_army") {
+      const name = typeof raw.name === "string" ? raw.name.trim() : "";
+      if (!UUID.test(String(raw.tempId)) || typeof raw.owner !== "string" || !raw.owner.trim() || raw.owner.length > 80 || !name || name.length > 60
+        || !int(raw.gridX) || !int(raw.gridY) || !parcelIndexOk(raw.parcelIndex) || !Array.isArray(raw.units) || !raw.units.length || raw.units.length > ARMY_UNIT_TYPES.length) return { error: "Neplatná armáda" };
+      const units: ArmyUnit[] = []; const seen = new Set<string>();
+      for (const u of raw.units) {
+        const type = String(u?.type);
+        if (!(ARMY_UNIT_TYPES as readonly string[]).includes(type) || seen.has(type) || !int(u?.men) || u.men < 1 || u.men > EDITOR_TILE_MAX_MEN) return { error: "Neplatné složení armády" };
+        seen.add(type); units.push({ type, men: u.men });
+      }
+      operations.push({ kind: "place_army", tempId: String(raw.tempId), owner: raw.owner, name, gridX: raw.gridX, gridY: raw.gridY, parcelIndex: raw.parcelIndex, units });
     } else return { error: `Nepodporovaná změna: ${String(raw.kind)}` };
   }
   const paints = new Set<string>();

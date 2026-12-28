@@ -13,7 +13,13 @@ CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
 CREATE TABLE game_sessions(id uuid primary key, current_turn int, resolving_turn int);
 CREATE TABLE cities(id uuid primary key, session_id uuid references game_sessions, owner_player text, name text);
 CREATE TABLE building_templates(id uuid primary key, name text, is_unique boolean);
-CREATE TABLE province_hexes(session_id uuid references game_sessions, grid_x int, grid_y int, biome_family text);
+CREATE TABLE province_hexes(session_id uuid references game_sessions, grid_x int, grid_y int, biome_family text, is_passable boolean default true);
+CREATE TABLE ai_factions(session_id uuid references game_sessions, faction_name text);
+CREATE TABLE military_stacks(id uuid primary key default gen_random_uuid(), session_id uuid references game_sessions, player_name text not null, owner_player text,
+ name text not null, formation_type text, morale int, soldiers int, unit_count int, power int, assignment text, is_active boolean default true, is_deployed boolean default false,
+ grid_x int, grid_y int, hex_q int, hex_r int, parcel_index int check(parcel_index is null or (parcel_index>=0 and parcel_index<36)));
+CREATE TABLE military_stack_composition(id uuid primary key default gen_random_uuid(), stack_id uuid not null references military_stacks, unit_type text, manpower int);
+CREATE TABLE military_capacity(id uuid primary key default gen_random_uuid(), session_id uuid, player_name text not null, army_name text not null, army_type text, iron_cost int, migrated boolean);
 CREATE TABLE game_players(session_id uuid references game_sessions, player_name text);
 CREATE TABLE tile_parcels(id uuid primary key default gen_random_uuid(), session_id uuid references game_sessions, grid_x int, grid_y int, parcel_index int,
  parcel_x int, parcel_y int, sub_biome text, elevation int, buildable boolean, build_cost_multiplier numeric, capacity_slots int, status text,
@@ -63,12 +69,13 @@ describe("editor atomic batch (isolated PostgreSQL)", () => {
     db = new PGlite(); await db.exec(fixture);
     await db.exec(readFileSync("supabase/migrations/20261228190000_map_editor_batches.sql", "utf8"));
     await db.exec(readFileSync("supabase/migrations/20261228210000_map_editor_slot_guard.sql", "utf8"));
+    await db.exec(readFileSync("supabase/migrations/20261228230000_map_editor_armies.sql", "utf8"));
   }, 30000);
   beforeEach(async () => {
-    await db.exec(`TRUNCATE editor_batches,admin_audit_log,tile_parcel_contents,city_buildings,road_segments,road_projects,tile_parcels,game_players,province_hexes,cities,building_templates,game_sessions CASCADE;
+    await db.exec(`TRUNCATE editor_batches,admin_audit_log,military_capacity,military_stack_composition,military_stacks,ai_factions,tile_parcel_contents,city_buildings,road_segments,road_projects,tile_parcels,game_players,province_hexes,cities,building_templates,game_sessions CASCADE;
       INSERT INTO game_sessions VALUES('${S}',3,NULL); INSERT INTO cities VALUES('${C}','${S}','Player','Lachimovo');
       INSERT INTO building_templates VALUES('${T}','Sýpka',false); INSERT INTO game_players VALUES('${S}','Player');
-      INSERT INTO province_hexes VALUES('${S}',0,0,'plains'),('${S}',1,0,'plains');
+      INSERT INTO province_hexes VALUES('${S}',0,0,'plains'),('${S}',1,0,'plains'),('${S}',2,0,'sea');
       INSERT INTO tile_parcels(id,session_id,grid_x,grid_y,parcel_index,parcel_x,parcel_y,sub_biome,elevation,buildable,build_cost_multiplier,capacity_slots,status,city_id,owner_player,claim_kind)
        VALUES('${P}','${S}',0,0,7,1,1,'grassland',30,true,1,1,'claimed','${C}','Player','urban');`);
   });
@@ -133,5 +140,54 @@ describe("editor atomic batch (isolated PostgreSQL)", () => {
     expect((await value("select count(*)::int n from tile_parcels where grid_x=1")).n).toBe(0);
     const a = (await apply({ seeds: [seed], parcels: [{ ...paint(), grid_x: 1, parcel_index: 0 }] })).rows[0].result;
     expect(a.parcels).toBe(1); expect((await value("select sub_biome from tile_parcels where grid_x=1")).sub_biome).toBe("clearing");
+  });
+
+  // H — armies and owners other than a human seat
+  const army = (extra: Record<string, unknown> = {}) => ({ temp_id: T, owner_player: "Player", name: "Stráž", grid_x: 1, grid_y: 0, parcel_index: 4, formation_type: "ARMY",
+    morale: 60, soldiers: 440, power: 500, army_type: "Milice", composition: [{ unit_type: "MILITIA", manpower: 400 }, { unit_type: "ARCHERS", manpower: 40 }], ...extra });
+  it("H: saves an army on its exact micro square with a composition that sums to its men", async () => {
+    const a = (await apply({ armies: [army()] })).rows[0].result;
+    expect(a.armies).toHaveLength(1);
+    const st = await value("select * from military_stacks");
+    expect(st).toMatchObject({ id: a.armies[0].id, player_name: "Player", owner_player: "Player", soldiers: 440, unit_count: 440, grid_x: 1, grid_y: 0, hex_q: 1, hex_r: 0, parcel_index: 4, is_active: true, is_deployed: true });
+    expect((await value("select sum(manpower)::int n, count(*)::int kinds from military_stack_composition"))).toEqual({ n: 440, kinds: 2 });
+    expect((await value("select iron_cost from military_capacity")).iron_cost).toBe(3);
+    const again = (await apply({ armies: [army()] })).rows[0].result;
+    expect(again.idempotent).toBe(true); expect((await value("select count(*)::int n from military_stacks")).n).toBe(1);
+  });
+  it("H: counts men already on the large square and refuses the camp square of another army", async () => {
+    await db.exec(`insert into military_stacks(session_id,player_name,name,soldiers,is_active,is_deployed,grid_x,grid_y,parcel_index) values('${S}','Player','Stará',7000,true,true,1,0,9)`);
+    await expect(apply({ armies: [army()] })).rejects.toThrow(/nejvýš 7200 mužů; už jich tam je 7000/);
+    await expect(apply({ armies: [army({ soldiers: 100, composition: [{ unit_type: "MILITIA", manpower: 100 }], parcel_index: 9 })] })).rejects.toThrow(/už stojí jiná armáda/);
+    // Two armies of one batch share the limit too: 100 + 150 fits beside 7000, 100 + 150 + 100 does not... the third is refused and nothing stays.
+    const small = (n: number, index: number) => army({ temp_id: undefined, soldiers: n, composition: [{ unit_type: "MILITIA", manpower: n }], parcel_index: index });
+    await expect(apply({ armies: [small(100, 1), small(101, 2)] })).rejects.toThrow(/nejvýš 7200/);
+    expect((await value("select count(*)::int n from military_stacks")).n).toBe(1);
+  });
+  it("H: refuses a foreign army's square, the sea, a wrong sum and an unknown owner — and rolls back the whole batch", async () => {
+    await db.exec(`insert into military_stacks(session_id,player_name,name,soldiers,is_active,is_deployed,hex_q,hex_r,parcel_index) values('${S}','Cizinec','Nepřítel',200,true,true,1,0,20)`);
+    await expect(apply({ parcels: [paint()], armies: [army()] })).rejects.toThrow(/už stojí jiná armáda/);
+    expect((await value("select sub_biome from tile_parcels")).sub_biome).toBe("grassland");
+    await expect(apply({ armies: [army({ grid_x: 2 })] })).rejects.toThrow(/není průchodná pevnina/);
+    await expect(apply({ armies: [army({ grid_x: 0, soldiers: 500 })] })).rejects.toThrow(/neodpovídá počtu mužů/);
+    await expect(apply({ armies: [army({ grid_x: 0, owner_player: "Nikdo" })] })).rejects.toThrow(/už ve hře není/);
+    expect((await value("select count(*)::int n from military_stacks")).n).toBe(1);
+  });
+  it("accepts a neutral city owner and an AI faction for roads and armies, never a stranger", async () => {
+    await db.exec(`insert into cities values('${R}','${S}','Neutral:wheat','Zlaté Lány'); insert into ai_factions values('${S}','AI Frakce 1');`);
+    const a = (await apply({ roads: [{ ...road(), owner_player: "Neutral:wheat" }], armies: [army({ grid_x: 0, owner_player: "AI Frakce 1" })] })).rows[0].result;
+    expect(a.roads).toHaveLength(1); expect(a.armies).toHaveLength(1);
+    expect((await value("select owner_player from road_segments")).owner_player).toBe("Neutral:wheat");
+    await db.exec("truncate editor_batches");
+    await expect(apply({ roads: [{ ...road(), owner_player: "Cizinec" }] })).rejects.toThrow(/Vlastník cesty/);
+    const grants = await value("select has_function_privilege('authenticated','editor_owner_exists(uuid,text)','EXECUTE') client");
+    expect(grants.client).toBe(false);
+  });
+  it("refuses an army that moved or changed strength between preview and save", async () => {
+    await db.exec(`insert into military_stacks(id,session_id,player_name,name,soldiers,is_active,is_deployed,grid_x,grid_y,parcel_index) values('${P}','${S}','Player','Stará',300,true,true,1,0,9)`);
+    const guard = { id: P, name: "Stará", player_name: "Player", soldiers: 300, grid_x: 1, grid_y: 0, parcel_index: 9 };
+    await db.exec("update military_stacks set soldiers=900");
+    await expect(apply({ guards: { armies: [guard] }, armies: [army()] })).rejects.toThrow(/Armáda na poli se od ověření změnila/);
+    expect((await value("select count(*)::int n from military_stacks")).n).toBe(1);
   });
 });

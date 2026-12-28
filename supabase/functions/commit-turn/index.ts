@@ -2,6 +2,7 @@ import { ruralTurn } from '../_shared/ruralGameplay.ts';
 import { turnJournal } from '../_shared/turnJournal.ts';
 import { economyFailure, guardedFiscal } from "../_shared/economyPhaseGuard.ts";
 import { strictDatabase } from '../_shared/strictDatabase.ts';
+import { AuthError, authorizeSessionCaller } from '../_shared/sessionAuth.ts';
 import { finalizeManagementReports } from '../_shared/economyAdapter.ts';
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
@@ -64,7 +65,7 @@ Deno.serve(async (req) => {
   let effectsStarted = false;
   const results: Record<string, any> = {};
   try {
-    const { sessionId, playerName, skipNarrative, expectedTurn } = await req.json();
+    const { sessionId, playerName, skipNarrative, expectedTurn, stageToken } = await req.json();
     if (!sessionId || !playerName) {
       return new Response(JSON.stringify({ error: "Missing sessionId or playerName" }), {
         status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -75,6 +76,16 @@ Deno.serve(async (req) => {
       Deno.env.get("SUPABASE_URL")!,
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
     ));
+
+    // Identity comes from the verified JWT (member/creator/admin) or the internal
+    // service key; an anonymous caller can never advance somebody's game.
+    const rawClient = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+    let caller;
+    try { caller = await authorizeSessionCaller(req, rawClient as any, sessionId); }
+    catch (e) {
+      if (e instanceof AuthError) return new Response(JSON.stringify({ ok: false, error: e.message }), { status: e.status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      throw e;
+    }
 
     // ── Get session ──
     const { data: session } = await supabase
@@ -91,14 +102,40 @@ Deno.serve(async (req) => {
 
     const turnNumber = session.current_turn;
     if(expectedTurn!==undefined&&expectedTurn!==turnNumber)return new Response(JSON.stringify({ok:false,code:'TURN_CHANGED',error:'Tah se mezitím změnil. Obnovte stav hry.'}),{status:409,headers:{...corsHeaders,'Content-Type':'application/json'}});
-    const {data:acquired}=await supabase.rpc('begin_turn_resolution',{p_session:sessionId,p_turn:turnNumber});
+    // STAGED RESOLUTION: one worker has a hard CPU/memory budget, and a whole turn
+    // (world tick + goods chain + fiscal) repeatedly exceeded it, killing the worker
+    // with the guard still 'running'. Each stage therefore runs in a FRESH worker:
+    // after it journals its own phase, the worker hands the same execution token to
+    // a new internal invocation and only relays its answer. Journaled phases are
+    // never rerun, so a stage boundary is exactly the existing resume path.
+    let acquired: any;
+    if (stageToken !== undefined) {
+      if (!caller.service || typeof stageToken !== 'string') return new Response(JSON.stringify({ok:false,error:'Internal stage hand-off only'}),{status:403,headers:{...corsHeaders,'Content-Type':'application/json'}});
+      const {data:owned}=await supabase.from('turn_execution_guards').select('status,turn_number,execution_token')
+        .eq('session_id',sessionId).maybeSingle();
+      if(owned?.status!=='running'||owned.turn_number!==turnNumber||owned.execution_token!==stageToken)
+        return new Response(JSON.stringify({ok:false,code:'TURN_CHANGED',error:'Lost turn ownership'}),{status:409,headers:{...corsHeaders,'Content-Type':'application/json'}});
+      acquired=stageToken;
+    } else {
+      ({data:acquired}=await supabase.rpc('begin_turn_resolution',{p_session:sessionId,p_turn:turnNumber}));
+    }
+    const handOff=async(after:string)=>{
+      // From here the next worker owns the guard; this one must never mark it failed.
+      execution=undefined;
+      console.log(`[commit-turn] stage '${after}' done in ${Date.now()-tCommit}ms; handing off`);
+      const key=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+      const next=await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/commit-turn`,{method:'POST',
+        headers:{'Content-Type':'application/json',Authorization:`Bearer ${key}`,apikey:key},
+        body:JSON.stringify({sessionId,playerName,skipNarrative,expectedTurn:turnNumber,stageToken:acquired})});
+      return new Response(await next.text(),{status:next.status,headers:{...corsHeaders,'Content-Type':'application/json'}});
+    };
     if(typeof acquired!=='string') {
       const {data:guard}=await supabase.from('turn_execution_guards')
         .select('status,started_at').eq('session_id',sessionId).maybeSingle();
       // Diagnostic only: age never grants ownership or permits replay of effects.
       const startedAt=Date.parse(guard?.started_at ?? '');
       const recentlyRunning=guard?.status==='running' && Number.isFinite(startedAt)
-        && Date.now()-startedAt < 10*60*1000;
+        && Date.now()-startedAt < 8*60*1000;
       const code=recentlyRunning?'TURN_IN_PROGRESS':guard?'TURN_RECOVERY_REQUIRED':'TURN_BLOCKED';
       const error=recentlyRunning
         ? 'Zpracování tahu již běží. Tah nebyl spuštěn znovu.'
@@ -733,6 +770,7 @@ Deno.serve(async (req) => {
     // ═══════════════════════════════════════════
     if(results.constructionCompletion?.error) throw new Error(`construction-completion: ${results.constructionCompletion.error}`);
     await journal.complete('physical',results);
+    return await handOff('physical');
     }
     const priorGoods = await journal.read('goods');
     const t4b = Date.now();
@@ -792,6 +830,7 @@ Deno.serve(async (req) => {
     }
     if(economyStepFailures.length) throw new Error(`Mandatory economy phase failed: ${JSON.stringify(economyStepFailures)}`);
     await journal.complete('goods',results);
+    return await handOff('goods');
     }
     results.economyStepFailures = economyStepFailures;
     console.log(`[commit-turn] phase-4b routes/flows/economy/trade: ${Date.now() - t4b}ms, failures=${economyStepFailures.length}`);
