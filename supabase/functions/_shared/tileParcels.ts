@@ -395,3 +395,22 @@ export function parcelClaimCost(multiplier: number, alreadyClaimed: number): { g
     production: Math.round(25 * multiplier * scale),
   };
 }
+
+/** Terrain defaults of one sub-biome key (first catalogue definition wins). Used by the map editor brush. */
+export function subBiomeDefinition(key: string): { key: string; cost: number; slots: number; relief: number; buildable: boolean; water: boolean } | null {
+  const water = WATER_DEFS[key];
+  if (water) return { key, cost: water.cost, slots: water.slots, relief: water.relief, buildable: water.buildable !== false, water: key !== "river_bank" };
+  for (const def of [...DEFAULT_SET, ...Object.values(SUB_BIOMES).flat()]) {
+    if (def.key === key) return { key, cost: def.cost, slots: def.slots, relief: def.relief, buildable: def.buildable !== false, water: key === "open_water" };
+  }
+  return null;
+}
+
+/** Every land sub-biome key in catalogue order (water is edited by a separate tool). */
+export function landSubBiomeKeys(): string[] {
+  const keys = new Set<string>();
+  for (const def of [...DEFAULT_SET, ...Object.values(SUB_BIOMES).flat(), WATER_DEFS.river_bank]) {
+    if (def.key !== "open_water") keys.add(def.key);
+  }
+  return [...keys];
+}

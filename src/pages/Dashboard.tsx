@@ -79,6 +79,8 @@ const Dashboard = () => {
   const [showVictory, setShowVictory] = useState(false);
   const [cityActionsTarget, setCityActionsTarget] = useState<string | null>(null);
   const [mapDetailOpen, setMapDetailOpen] = useState(false);
+  // Admin editor runs on the game map itself, so the camera and the selected world stay put.
+  const [mapEditorOpen, setMapEditorOpen] = useState(false);
   const [mapResetSignal, setMapResetSignal] = useState(0);
   const gridKind = worldFoundation?.grid_kind === "square4" ? "square4" : "hex6";
   const userId = user?.id;
@@ -373,6 +375,8 @@ const Dashboard = () => {
           onCityClick={handleCityClickToWiki}
           gridKind={gridKind}
           backgroundMode={activeTab !== "worldmap" && !mapDetailOpen}
+          editorActive={mapEditorOpen && myRole === "admin" && activeTab === "worldmap"}
+          onEditorClose={() => setMapEditorOpen(false)}
           onDetailOpenChange={setMapDetailOpen}
           resetSignal={mapResetSignal}
           citiesVersion={cities.map(city => `${city.id}:${city.grid_x}:${city.grid_y}:${city.province_q}:${city.province_r}`).join("|")}
@@ -422,7 +426,7 @@ const Dashboard = () => {
       }
       bottomExtras={
         <>
-          <div className={mapDetailOpen ? "hidden md:contents" : "contents"}>
+          <div className={mapEditorOpen && activeTab === "worldmap" ? "hidden" : mapDetailOpen ? "hidden md:contents" : "contents"}>
           {isMultiplayer && (
             <GameChatFAB
               sessionId={session.id}
@@ -610,7 +614,8 @@ const Dashboard = () => {
       )}
       </div>
       {myRole === "admin" && createPortal(
-        <Button size="sm" variant="secondary" className={`fixed bottom-20 left-4 z-[80] shadow-lg ${mapDetailOpen ? "hidden md:inline-flex" : ""}`} onClick={() => navigate(`/game/${session.id}/editor`)}>
+        <Button size="sm" variant="secondary" className={`fixed bottom-20 left-4 z-[80] shadow-lg ${mapEditorOpen && activeTab === "worldmap" ? "hidden" : mapDetailOpen ? "hidden md:inline-flex" : ""}`}
+          onClick={() => { setMapDetailOpen(false); setActiveTab("worldmap"); setMapEditorOpen(true); }}>
           ★ Editor hry
         </Button>,
         document.body,

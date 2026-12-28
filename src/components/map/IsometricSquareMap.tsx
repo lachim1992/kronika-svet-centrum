@@ -29,6 +29,9 @@ import { CARDINAL_STEPS, areSubRoadNeighbours, macroPathFromSubRoad, subRoadDeto
 import { parcelTransport } from "../../../supabase/functions/_shared/ruralSites";
 import { cityCatchmentRadius, nodeCatchmentRadius } from "@/lib/roadCatchment";
 import { useIsMobile } from "@/hooks/use-mobile";
+import MapEditorSvgLayer from "@/components/map/editor/MapEditorSvgLayer";
+import MapEditorPanels from "@/components/map/editor/MapEditorPanels";
+import { useMapEditor, type EditorParcel, type MicroInfo } from "@/components/map/editor/useMapEditor";
 import MicroResourcePanel from "@/components/map/MicroResourcePanel";
 import RuralVillageMapPanel from "@/components/map/RuralVillageMapPanel";
 import { regionalSettlements } from "../../../supabase/functions/_shared/regionalSettlementEconomy";
@@ -216,6 +219,10 @@ interface Props {
   onDetailOpenChange?: (open: boolean) => void;
   resetSignal?: number;
   citiesVersion?: string;
+  /** Admin map editor: edits become a local draft over this very map; game clicks are suspended. */
+  editorActive?: boolean;
+  onEditorClose?: () => void;
+  worldName?: string;
 }
 
 type Tile = { id: string; q: number; r: number; grid_x: number | null; grid_y: number | null; province_id: string | null; biome_family: string; owner_player: string | null; mean_height: number | null; is_passable: boolean; has_river: boolean | null; river_direction: string | null; coastal: boolean | null };
@@ -430,7 +437,7 @@ const SiegeCampProp = ({ variant, banner }: { variant: number; banner: string })
   </g>;
 };
 
-export default function IsometricSquareMap({ sessionId, playerName, currentTurn = 1, onCityClick, gridKind = "hex6", onDetailOpenChange, resetSignal = 0, citiesVersion = "" }: Props) {
+export default function IsometricSquareMap({ sessionId, playerName, currentTurn = 1, onCityClick, gridKind = "hex6", onDetailOpenChange, resetSignal = 0, citiesVersion = "", editorActive = false, onEditorClose, worldName }: Props) {
   const isMobile = useIsMobile();
   const viewportRef = useRef<HTMLDivElement>(null);
   const worldTransformRef = useRef<SVGGElement>(null);
@@ -639,6 +646,13 @@ export default function IsometricSquareMap({ sessionId, playerName, currentTurn 
     setRoadDraft([]);
     setBuildingAction(null);
   }, [resetSignal]);
+  useEffect(() => {
+    if (!editorActive) return;
+    // Edit mode suspends every game interaction: open panels, orders in progress and drafts close.
+    setSelected(null); setSelectedArmyId(null); setSelectedParcelId(null); setSelectedNodeId(null);
+    setCityLayerCityId(null); setRoadDraft([]); setBuildingAction(null); setArmyMoveMode(false);
+    onDetailOpenChange?.(false);
+  }, [editorActive]); // eslint-disable-line react-hooks/exhaustive-deps
   // Viewing/reloading the map is read-only. Founding and explicit rollout commands
   // own city footprints; auto-seeding here caused writes and a second full reload.
 
@@ -2009,6 +2023,70 @@ export default function IsometricSquareMap({ sessionId, playerName, currentTurn 
     if (element) updateCamera({ zoom: 1, pan: { x: element.clientWidth / 2 - center.x, y: element.clientHeight * .35 - center.y } }, "now");
   };
 
+  // ── Admin map editor (draft over the live map; saved only through editor-apply) ──
+  const editorParcelByMicro = useMemo(() => {
+    const used = new Map<string, number>();
+    parcelContents.forEach(item => used.set(item.parcel_id, (used.get(item.parcel_id) || 0) + item.slots_used));
+    const map = new Map<string, EditorParcel>();
+    cityParcels.forEach(parcel => {
+      const city = parcel.city_id ? cityById.get(parcel.city_id) : undefined;
+      if (!city) return;
+      map.set(microKey(microOf(parcel.grid_x, parcel.grid_y, parcel.parcel_index)), {
+        cityId: city.id, cityName: city.name, owner: city.owner_player, status: parcel.status, claimKind: parcel.claim_kind ?? null,
+        buildable: parcel.buildable, capacity: parcel.claim_kind === "worked" ? 1 : parcel.capacity_slots, used: used.get(parcel.id) || 0,
+      });
+    });
+    return map;
+  }, [cityParcels, parcelContents, cityById]);
+  const editorBuildable = useMemo(() => !editorActive ? [] : cityParcels.filter(parcel => {
+    const info = editorParcelByMicro.get(microKey(microOf(parcel.grid_x, parcel.grid_y, parcel.parcel_index)));
+    return !!info && info.claimKind !== "worked" && ["claimed", "occupied"].includes(info.status) && info.buildable && info.used < info.capacity;
+  }).map(parcel => microOf(parcel.grid_x, parcel.grid_y, parcel.parcel_index)), [editorActive, cityParcels, editorParcelByMicro]);
+  const editorBaseSubBiome = useCallback((m: Micro) => {
+    const t = tileOfMicro(m); const tile = tileByCell.get(cellKey(t.gridX, t.gridY));
+    return tile ? subBiomesOf(tile, t.gridX, t.gridY).find(spec => spec.parcelIndex === t.parcelIndex)?.subBiome ?? null : null;
+  }, [tileByCell, subBiomesOf]);
+  const editor = useMapEditor({
+    active: editorActive, sessionId, currentTurn: currentTurn ?? 0, playerName,
+    baseSubBiome: editorBaseSubBiome,
+    parcelAt: m => editorParcelByMicro.get(microKey(m)) ?? null,
+    isPassable: cell => { const tile = tileByCell.get(cellKey(cell.gridX, cell.gridY)); return !!tile && tile.is_passable !== false && tile.biome_family !== "sea"; },
+    templates: buildingTemplates,
+    subBiomeLabel: key => SUB_BIOME_LABEL[key] || key,
+    onApplied: async () => { staticTerrainCache.delete(sessionId); await load(); },
+  });
+  const editorInfo = useMemo((): MicroInfo | null => {
+    const m = editor.selected; if (!editorActive || !m) return null;
+    const t = tileOfMicro(m); const tile = tileByCell.get(cellKey(t.gridX, t.gridY));
+    const parcelRow = cityParcels.find(p => p.grid_x === t.gridX && p.grid_y === t.gridY && p.parcel_index === t.parcelIndex);
+    const objects: MicroInfo["objects"] = [];
+    cities.forEach(city => { const cell = cityCellOf(city); if (cell.a === t.gridX && cell.b === t.gridY)
+      objects.push({ kind: "Město", label: city.name, detail: `${city.owner_player} · ${city.population_total} obyvatel${city.founded_parcel_index === t.parcelIndex ? " · sídlo na tomto políčku" : " · na tomto poli"}` }); });
+    if (parcelRow) {
+      constructionEntities.filter(e => e.parcel_id === parcelRow.id).forEach(e => objects.push({ kind: e.category === "residential" ? "Čtvrť" : "Stavba", label: e.name, detail: e.status === "completed" ? "hotovo" : "rozestavěno" }));
+      const village = villageByParcel.get(parcelRow.id);
+      if (village) objects.push({ kind: "Vesnice", label: village.name, detail: `úroveň ${village.level}` });
+    }
+    nodes.forEach(node => { const cell = entityCell(node); if (cell.a === t.gridX && cell.b === t.gridY && (node.parcel_index === null || node.parcel_index === t.parcelIndex))
+      objects.push({ kind: "Uzel", label: node.name, detail: `${node.node_subtype || node.node_type}${node.parcel_index === null ? " · na tomto poli" : ""}` }); });
+    armies.forEach(army => { const cell = entityCell(army); if (cell.a === t.gridX && cell.b === t.gridY)
+      objects.push({ kind: "Armáda", label: army.name, detail: `${army.player_name} · ${army.soldiers} mužů${army.parcel_index === t.parcelIndex ? " · tábor na tomto políčku" : " · na tomto poli"}` }); });
+    roadSegments.forEach(segment => { if ((segment.sub_path_cells || []).some(c => c.gridX === t.gridX && c.gridY === t.gridY && c.parcelY * MICRO_PER_TILE + c.parcelX === t.parcelIndex))
+      objects.push({ kind: "Cesta", label: segment.level >= 2 ? "Dlážděná cesta" : "Stezka", detail: `${segment.owner_player} · ${segment.status === "completed" ? "hotová" : "rozestavěná"}` }); });
+    return {
+      micro: m, gridX: t.gridX, gridY: t.gridY, parcelIndex: t.parcelIndex,
+      tile: tile ? { biome: tile.biome_family, owner: tile.owner_player, province: provinceRows.find(p => p.id === tile.province_id)?.name ?? null,
+        passable: tile.is_passable !== false, river: !!tile.has_river, coastal: !!tile.coastal, height: tile.mean_height } : null,
+      subBiome: editorBaseSubBiome(m), parcel: editorParcelByMicro.get(microKey(m)) ?? null, objects,
+    };
+  }, [editorActive, editor.selected, tileByCell, cityParcels, cities, cityCellOf, constructionEntities, villageByParcel, nodes, armies, roadSegments, provinceRows, entityCell, editorBaseSubBiome, editorParcelByMicro]);
+  const focusEditorMicro = (m: Micro) => {
+    const element = viewportRef.current; if (!element) return;
+    const point = projectCell("square4", { a: (m.x + .5) / MICRO_PER_TILE - .5, b: (m.y + .5) / MICRO_PER_TILE - .5 }, TILE_SIZE);
+    const zoom = Math.max(cameraRef.current.zoom, 2);
+    updateCamera({ zoom, pan: { x: element.clientWidth / 2 / zoom - point.x, y: element.clientHeight / 2 / zoom - point.y } }, "now");
+  };
+
   /** Static settlement silhouette: houses, walls, keep — scaled by population. */
 
   return (
@@ -2032,6 +2110,8 @@ export default function IsometricSquareMap({ sessionId, playerName, currentTurn 
         }
         // While drawing a road the primary button belongs to the route; pan with middle/right button or two fingers.
         if (roadDraft.length > 0 && event.button === 0) { dragRef.current = null; return; }
+        // Editor brush/road strokes own the primary button; pan with space, middle button or two fingers.
+        if (editor.capturesDrag && event.button === 0) { dragRef.current = null; return; }
         const camera = cameraRef.current;
         dragRef.current = { x: event.clientX, y: event.clientY, panX: camera.pan.x, panY: camera.pan.y, zoom: camera.zoom, moved: false };
       }}
@@ -2522,11 +2602,15 @@ export default function IsometricSquareMap({ sessionId, playerName, currentTurn 
               </g>;
             })}
           </g>}
+          {editorActive && <MapEditorSvgLayer editor={editor} tileSize={TILE_SIZE} subBiomeColor={key => SUB_BIOME_COLOR[key] || "var(--map-plains)"} buildable={editorBuildable} />}
         </g>
 
       </svg>
+      {editorActive && <MapEditorPanels editor={editor} sessionId={sessionId} worldName={worldName} currentTurn={currentTurn ?? 0}
+        templates={buildingTemplates} info={editorInfo} subBiomeLabel={key => SUB_BIOME_LABEL[key] || key}
+        subBiomeColor={key => SUB_BIOME_COLOR[key] || "var(--map-plains)"} onFocusMicro={focusEditorMicro} onClose={() => onEditorClose?.()} />}
 
-      <div className={`map-floating-control absolute right-3 z-50 flex items-center gap-1 p-1 ${isMobile ? (selectedArmy && !armyPanelCollapsed ? "hidden" : selected ? "bottom-[66vh]" : "bottom-20") : "bottom-4"}`}>
+      <div className={`map-floating-control absolute right-3 z-50 flex items-center gap-1 p-1 ${isMobile ? (editorActive || (selectedArmy && !armyPanelCollapsed) ? "hidden" : selected ? "bottom-[66vh]" : "bottom-20") : "bottom-4"}`}>
         <Button size="icon" variant="ghost" aria-label="Oddálit" onClick={() => zoomBy(1 / 1.3)}><Minus className="h-4 w-4" /></Button>
         <Button size="icon" variant="ghost" aria-label="Celá mapa" onClick={home}><Home className="h-4 w-4" /></Button>
         <Button size="icon" variant="ghost" aria-label="Přiblížit" onClick={() => zoomBy(1.3)}><Plus className="h-4 w-4" /></Button>
@@ -2553,7 +2637,7 @@ export default function IsometricSquareMap({ sessionId, playerName, currentTurn 
       </div>}
       <div className="hidden">
       </div>
-      <div className={`map-floating-control absolute left-3 top-3 z-20 flex items-center gap-2 px-2.5 py-1.5 ${isMobile ? "text-[10px]" : "text-xs"}`}><Layers3 className="h-4 w-4 text-primary"/><span>Čtvercová síť · izometrické zobrazení</span></div>
+      <div className={`map-floating-control absolute left-3 top-3 z-20 items-center gap-2 px-2.5 py-1.5 ${editorActive ? "hidden" : "flex"} ${isMobile ? "text-[10px]" : "text-xs"}`}><Layers3 className="h-4 w-4 text-primary"/><span>Čtvercová síť · izometrické zobrazení</span></div>
       {/* rendered straight into the page body: app chrome (tabs, docks) would swallow the clicks */}
       {roadDraft.length > 0 && createPortal(<div className={`map-floating-control fixed left-1/2 z-[200] w-[min(92vw,560px)] -translate-x-1/2 p-3 ${isMobile ? "bottom-24" : "bottom-16"}`}>
         <div className="flex flex-wrap items-center gap-2">

@@ -1,7 +1,7 @@
 import { isStackActive } from "../_shared/stackState.ts";
 import { turnResolvingRefusal } from "../_shared/commandGate.ts";
 import { terrainReason, sanitizeRegionName } from "../_shared/terrainSuitability.ts";
-import { validateBuild, canonicalBuilding, stripProductionEffects } from "../_shared/buildValidation.ts";
+import { validateBuild, canonicalBuilding, stripProductionEffects, categoryToLandUse } from "../_shared/buildValidation.ts";
 import { validateBuildingUpgrade, quoteBuildingUpgrade } from '../_shared/upgradeValidation.ts';
 import { strategicBuildCostMult, discountedCost } from '../_shared/strategicEffects.ts';
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -38,6 +38,7 @@ import { ensureStarterEconomy } from "../_shared/starterEconomy.ts";
 import { FOUNDING_HAMLET_POPULATION } from "../_shared/foundingPopulation.ts";
 import { ensureSingleCapital } from "../_shared/capital.ts";
 import { tileInfrastructureLevel } from "../_shared/tileInfrastructure.ts";
+import { parseRoadPath, planRoadSegments, roadTileBounds } from "../_shared/roadPlan.ts";
 import { tileBridgeCells, tileRoadCost } from "../_shared/tileRoads.ts";
 import { PRODUCTION_PER_RESIDENTIAL, districtBlueprint, storedDistrictBlueprint, districtBasketProblem } from "../_shared/cityDistricts.ts";
 import { settlementUpgradeDefinition, settlementUpgradeProblem } from "../_shared/settlementUpgrades.ts";
@@ -1085,88 +1086,21 @@ async function executeBuildRoadPath(
   supabase: any, base: any, actor: Actor, payload: any,
   commandId: string, sessionId: string, turnNumber: number,
 ): Promise<CommandResult> {
-  const rawPath = Array.isArray(payload.pathCells) ? payload.pathCells : [];
-  const path = rawPath.map((cell: any) => ({ x: Number(cell?.x), y: Number(cell?.y) }));
-  const rawSubPath = Array.isArray(payload.subPathCells) ? payload.subPathCells : [];
-  const subPath = rawSubPath.map((cell: any) => ({
-    gridX: Number(cell?.gridX), gridY: Number(cell?.gridY),
-    parcelX: Number(cell?.parcelX), parcelY: Number(cell?.parcelY),
-  }));
-  const level = Number(payload.level || 1);
-  const tier = tileInfrastructureLevel(level);
-  if (!tier || path.length < 1 || path.length > 120) return { events: [], error: "Trasa musí mít 1 až 120 polí a úroveň 1–2" };
-  if (path.some((cell: any) => !Number.isInteger(cell.x) || !Number.isInteger(cell.y))) return { events: [], error: "Trasa obsahuje neplatné pole" };
-  for (let i = 1; i < path.length; i += 1) {
-    if (Math.abs(path[i].x - path[i - 1].x) + Math.abs(path[i].y - path[i - 1].y) !== 1) return { events: [], error: "Cesta musí vést přes sousední pole" };
-  }
-  if (subPath.length < 2 || subPath.length > 720 || subPath.some((cell: any) =>
-    !Number.isInteger(cell.gridX) || !Number.isInteger(cell.gridY)
-    || !Number.isInteger(cell.parcelX) || !Number.isInteger(cell.parcelY)
-    || cell.parcelX < 0 || cell.parcelX >= TILE_PARCEL_COLS || cell.parcelY < 0 || cell.parcelY >= TILE_PARCEL_ROWS)) {
-    return { events: [], error: "Trasa podčtverců je neplatná" };
-  }
-  const globalSubKey = (cell: any) => `${cell.gridX * TILE_PARCEL_COLS + cell.parcelX},${cell.gridY * TILE_PARCEL_ROWS + cell.parcelY}`;
-  for (let i = 1; i < subPath.length; i += 1) {
-    const previous = subPath[i - 1]; const current = subPath[i];
-    const dx = Math.abs((current.gridX * TILE_PARCEL_COLS + current.parcelX) - (previous.gridX * TILE_PARCEL_COLS + previous.parcelX));
-    const dy = Math.abs((current.gridY * TILE_PARCEL_ROWS + current.parcelY) - (previous.gridY * TILE_PARCEL_ROWS + previous.parcelY));
-    if (dx + dy !== 1) return { events: [], error: "Cesta musí vést přes sousední podčtverce" };
-  }
-  const derivedPath: Array<{ x: number; y: number }> = [];
-  subPath.forEach((cell: any) => {
-    const previous = derivedPath[derivedPath.length - 1];
-    if (!previous || previous.x !== cell.gridX || previous.y !== cell.gridY) derivedPath.push({ x: cell.gridX, y: cell.gridY });
-  });
-  if (derivedPath.length !== path.length || derivedPath.some((cell, index) => cell.x !== path[index]?.x || cell.y !== path[index]?.y)) {
-    return { events: [], error: "Trasa polí neodpovídá trase podčtverců" };
-  }
-
-  const xs = path.map((cell: any) => cell.x); const ys = path.map((cell: any) => cell.y);
+  // Trace shape, terrain, existing-road and bridge rules are shared with the admin map editor.
+  const road = parseRoadPath({ pathCells: Array.isArray(payload.pathCells) ? payload.pathCells : [], subPathCells: payload.subPathCells, level: payload.level });
+  if ("error" in road) return { events: [], error: road.error };
+  const { path, subPath, level, tier } = road;
+  const bounds = roadTileBounds(path);
   const { data: tiles, error: tileError } = await supabase.from("province_hexes")
     .select("grid_x, grid_y, biome_family, mean_height, has_river, river_direction, is_passable, owner_player")
-    .eq("session_id", sessionId).gte("grid_x", Math.min(...xs) - 1).lte("grid_x", Math.max(...xs) + 1)
-    .gte("grid_y", Math.min(...ys) - 1).lte("grid_y", Math.max(...ys) + 1);
+    .eq("session_id", sessionId).gte("grid_x", bounds.minX).lte("grid_x", bounds.maxX)
+    .gte("grid_y", bounds.minY).lte("grid_y", bounds.maxY);
   if (tileError) return { events: [], error: tileError.message };
-  const tileByKey = new Map<string,any>((tiles || []).map((tile: any) => [`${tile.grid_x},${tile.grid_y}`, tile]));
-  const pathTiles = path.map((cell: any) => tileByKey.get(`${cell.x},${cell.y}`));
-  if (pathTiles.some((tile: any) => !tile || tile.is_passable === false || tile.biome_family === "sea")) return { events: [], error: "Trasa vede přes neprůchodné nebo mořské pole" };
-
-  const edges = path.slice(1).map((to: any, index: number) => {
-    const from = path[index];
-    return from.x < to.x || (from.x === to.x && from.y < to.y)
-      ? { from_x: from.x, from_y: from.y, to_x: to.x, to_y: to.y }
-      : { from_x: to.x, from_y: to.y, to_x: from.x, to_y: from.y };
-  });
   const { data: existingSegments } = await supabase.from("road_segments").select("id, from_x, from_y, to_x, to_y, level, status")
     .eq("session_id", sessionId);
-  const existingByEdge = new Map<string,any>((existingSegments || []).map((edge: any) => [`${edge.from_x},${edge.from_y}>${edge.to_x},${edge.to_y}`, edge]));
-  for (const edge of edges) {
-    const existing = existingByEdge.get(`${edge.from_x},${edge.from_y}>${edge.to_x},${edge.to_y}`);
-    const where = `mezi poli ${edge.from_x},${edge.from_y} a ${edge.to_x},${edge.to_y}`;
-    if (existing && Number(existing.level) >= level) return { events: [], error: `Tady už cesta ${where} je (úroveň ${existing.level}) — existující úsek znovu nestavíš.` };
-  }
-
-  const riverSubCells = new Set<string>();
-  path.forEach((cell: any) => {
-    const tile = tileByKey.get(`${cell.x},${cell.y}`);
-    if (!tile) return;
-    const neighbours = [{ dx: 1, dy: 0 }, { dx: -1, dy: 0 }, { dx: 0, dy: 1 }, { dx: 0, dy: -1 }].flatMap(step => {
-      const neighbour = tileByKey.get(`${cell.x + step.dx},${cell.y + step.dy}`);
-      return neighbour ? [{ dx: step.dx, dy: step.dy, terrain: { ...neighbour, elevation: neighbour.mean_height } }] : [];
-    });
-    riverChannelCells(sessionId, cell.x, cell.y, { ...tile, elevation: tile.mean_height }, neighbours)
-      .forEach((sub: any) => riverSubCells.add(`${cell.x},${cell.y},${sub.x},${sub.y}`));
-  });
-  const bridgeCount = new Set(subPath.filter((cell: any) => riverSubCells.has(`${cell.gridX},${cell.gridY},${cell.parcelX},${cell.parcelY}`)).map(globalSubKey)).size;
-  const uniquePathTiles: any[] = [...new Map<string, any>(path.map((cell: any, index: number): [string, any] => [`${cell.x},${cell.y}`, pathTiles[index]])).values()];
-  const terrainFactor = uniquePathTiles.reduce((sum: number, tile: any) => sum + (["mountain", "mountains"].includes(tile.biome_family) ? 1.8 : tile.biome_family === "swamp" ? 1.5 : tile.biome_family === "hills" ? 1.25 : 1), 0) / uniquePathTiles.length;
-  const length = new Set(edges.map((edge: any) => `${edge.from_x},${edge.from_y}>${edge.to_x},${edge.to_y}`)).size;
-  const subLength = Math.max(0, new Set(subPath.map(globalSubKey)).size - 1);
-  const edgeEquivalent = subLength / TILE_PARCEL_COLS;
-  const cost = {
-    gold: Math.ceil(tier.gold * edgeEquivalent * terrainFactor + bridgeCount * 45),
-    production: Math.ceil(tier.production * edgeEquivalent * terrainFactor + bridgeCount * 30),
-  };
+  const plan = planRoadSegments({ sessionId, road, tiles: tiles || [], existingSegments: existingSegments || [] });
+  if ("error" in plan) return { events: [], error: plan.error };
+  const { bridgeCount, length, cost } = plan;
   const realm = await getRealmFull(supabase, sessionId, actor.name);
   if (!realm) return { events: [], error: "Realm not found" };
   if (Number(realm.gold_reserve || 0) < cost.gold || Number(realm.production_reserve || 0) < cost.production) return { events: [], error: `Potřeba ${cost.gold} zlata a ${cost.production} produkce` };
@@ -1179,21 +1113,9 @@ async function executeBuildRoadPath(
   }).select("id").single();
   if (projectError || !project) return { events: [], error: projectError?.message || "Projekt cesty se nepodařilo založit" };
 
-  const segmentRows = [...new Map(edges.map((edge: any, index: number) => {
-    const key = `${edge.from_x},${edge.from_y}>${edge.to_x},${edge.to_y}`;
-    return [key, {
-      session_id: sessionId, project_id: project.id, owner_player: actor.name, ...edge, level,
-      status: "building", progress: 0, capacity: tier.capacity,
-      speed: tier.speed,
-      friction: Number((terrainFactor * tier.friction).toFixed(3)),
-      maintenance: tier.maintenance.gold,
-      bridge_count: new Set(subPath.filter((cell: any) => (cell.gridX === path[index].x && cell.gridY === path[index].y) || (cell.gridX === path[index + 1].x && cell.gridY === path[index + 1].y))
-        .filter((cell: any) => riverSubCells.has(`${cell.gridX},${cell.gridY},${cell.parcelX},${cell.parcelY}`)).map(globalSubKey)).size,
-      path_cells: [path[index], path[index + 1]],
-      sub_path_cells: subPath.filter((cell: any) => (cell.gridX === path[index].x && cell.gridY === path[index].y) || (cell.gridX === path[index + 1].x && cell.gridY === path[index + 1].y)),
-      utilization: 0,
-    }] as const;
-  })).values()];
+  const segmentRows = plan.segments.map(segment => ({
+    session_id: sessionId, project_id: project.id, owner_player: actor.name, ...segment, status: "building", progress: 0,
+  }));
   const segmentError = segmentRows.length
     ? (await supabase.from("road_segments").upsert(segmentRows, { onConflict: "session_id,from_x,from_y,to_x,to_y" })).error
     : null;
@@ -3429,13 +3351,6 @@ async function executeAssignCityParcel(
   return insertEvents(supabase, commandId, [{ ...base, event_type: "city_planning", city_id: cityId, note: `${city.name} upravilo parcelní plán.`, importance: "minor", reference: { cityId, parcelId, buildingId, districtId } }]);
 }
 
-function categoryToLandUse(category?: string) {
-  if (category === "military" || category === "fortification") return "military";
-  if (category === "religious") return "sacred";
-  if (category === "infrastructure") return "infrastructure";
-  if (category === "economic" || category === "trade") return "commercial";
-  return "civic";
-}
 
 /**
  * BUILD_BUILDING — full server-side: deduct resources, insert city_buildings row, emit event.

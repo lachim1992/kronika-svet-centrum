@@ -21,15 +21,17 @@ interface Props {
   onDetailOpenChange?: (open: boolean) => void;
   resetSignal?: number;
   citiesVersion?: string;
+  editorActive?: boolean;
+  onEditorClose?: () => void;
 }
 
-const WorldMapTab = ({ sessionId, currentPlayerName, myRole, worldName, currentTurn, onCityClick, gridKind = "hex6", backgroundMode = false, onDetailOpenChange, resetSignal = 0, citiesVersion = "" }: Props) => {
+const WorldMapTab = ({ sessionId, currentPlayerName, myRole, worldName, currentTurn, onCityClick, gridKind = "hex6", backgroundMode = false, onDetailOpenChange, resetSignal = 0, citiesVersion = "", editorActive = false, onEditorClose }: Props) => {
   const isMobile = useIsMobile();
   const [view3d, setView3d] = useState(false);
 
   return (
     <div className="relative h-full w-full min-h-[300px]">
-      {view3d ? (
+      {view3d && !editorActive ? (
         <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-muted-foreground">Načítám 3D mapu…</div>}>
           <Map3DTrial sessionId={sessionId} />
         </Suspense>
@@ -43,16 +45,19 @@ const WorldMapTab = ({ sessionId, currentPlayerName, myRole, worldName, currentT
         onDetailOpenChange={onDetailOpenChange}
         resetSignal={resetSignal}
         citiesVersion={citiesVersion}
+        editorActive={editorActive}
+        onEditorClose={onEditorClose}
+        worldName={worldName}
       />
       )}
 
       {/* Phase 5: roads are built on the physical map layer (road_projects /
           road_segments) only. The abstract province_routes graph stays internal
           (military topology), so its duplicate build panel was removed. */}
-      {!backgroundMode && <ManpowerHUDCard sessionId={sessionId} playerName={currentPlayerName} />}
+      {!backgroundMode && !editorActive && <ManpowerHUDCard sessionId={sessionId} playerName={currentPlayerName} />}
 
       {/* Overlay: world name badge */}
-      {worldName && (
+      {worldName && !editorActive && (
         <div className="absolute top-2 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
           <div className={`${isMobile ? 'px-2.5 py-1' : 'px-4 py-1.5'} rounded-full bg-card/80 backdrop-blur-md border border-border shadow-lg`}>
             <span className={`${isMobile ? 'text-[10px]' : 'text-xs'} font-display font-bold tracking-wider uppercase text-foreground/80`}>

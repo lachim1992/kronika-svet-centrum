@@ -70,3 +70,12 @@ export function stripProductionEffects(effects: any) {
   for (const k of PRODUCTION_KEYS) delete out[k];
   return out;
 }
+
+/** Legacy tile land-use projection of a building category (one mapping for commands and the editor). */
+export function categoryToLandUse(category?: string) {
+  if (category === "military" || category === "fortification") return "military";
+  if (category === "religious") return "sacred";
+  if (category === "infrastructure") return "infrastructure";
+  if (category === "economic" || category === "trade") return "commercial";
+  return "civic";
+}
