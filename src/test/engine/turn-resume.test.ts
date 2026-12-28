@@ -43,7 +43,7 @@ describe('durable turn continuation',()=>{
       },
     };
     const handler=loadEdgeFunction('commit-turn',{createClient:()=>db});
-    const request=()=>new Request('https://local',{method:'POST',body:JSON.stringify({sessionId:'s',playerName:'p',expectedTurn:4,skipNarrative:true})});
+    const request=()=>new Request('https://local',{method:'POST',headers:{Authorization:'Bearer test-value'},body:JSON.stringify({sessionId:'s',playerName:'p',expectedTurn:4,skipNarrative:true})});
     const failed=await handler(request());
     expect(failed.status).toBe(500);
     expect(turn).toBe(4);

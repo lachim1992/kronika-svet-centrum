@@ -14,7 +14,7 @@ describe('failed mandatory turn phases', () => {
       }});return q;
     }};
     const handler=loadEdgeFunction('commit-turn',{createClient:()=>db});
-    const response=await handler(new Request('https://local',{method:'POST',body:JSON.stringify({sessionId:'s',playerName:'p'})}));
+    const response=await handler(new Request('https://local',{method:'POST',headers:{Authorization:'Bearer test-value'},body:JSON.stringify({sessionId:'s',playerName:'p'})}));
     expect(response.status).toBe(500);
     expect((await response.json()).error).toContain('legacy partial effects');
     expect(updates.some(u=>u.table==='game_sessions')).toBe(false);

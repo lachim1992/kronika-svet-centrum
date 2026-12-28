@@ -231,3 +231,7 @@ Fyzická spotřeba železa pro stavby přes capex kontrakt goodsEconomy (iron ja
 - Remaining gaps: compute-economy-flow, preview-economy and ai-faction-turn still load the whole ledger; the client waits at most 2 minutes for a turn.
 - Next task: play one real turn in JV72O7 and read the three stage log lines (`stage 'physical' done`, `stage 'goods' done`, `DONE`); if a stage still dies, measure that stage alone.
 - Editor: see `docs/operations/map-editor-block1.md`, section "Owner choice and armies".
+
+- Doplňující kontrola: `engine/turn-stage` procvičila skutečný handler, předání stejného tokenu novému workeru po goods a zákaz zápisu do guardu po předání. Stávající turn-resume a failed-turn testy teď posílají ověřený serverový token a dál chrání fiskální retry a přerušený fyzický krok.
+
+- Final targeted run: 182/182 across 16 suites, all passed. Full suite not run; latest platform build OK. Frontend not published.

@@ -57,3 +57,7 @@
 - Armies cannot yet be moved, edited, deleted or given a general in the editor; no formation choice (default line); per-micro spreading of a large army is left to the game's own footprint rule.
 - Neutral owners get no realm-ledger refresh (they keep none); their army upkeep is whatever process-turn computes for that owner.
 - Still open from the specification: water/macro terrain, territory ownership, founding cities/neutrals/villages, deposits and survey, presets and region copy, test-world copy, stock editing, diagnostics layers, custom content (Blocks 2-4), and removing or editing existing objects.
+
+### Final checks of this slice
+- 182/182 tests passed across 16 targeted suites (editor, SQL, handler, turn takeover/staging/resume, economy integrity, roads and mobile/map regressions); full suite not run. Latest platform build: OK.
+- Server: editor-apply and commit-turn deployed. Frontend not published.

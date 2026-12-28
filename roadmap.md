@@ -726,7 +726,7 @@ Plán: `.lovable/plan/atlas.md` (původní `.lovable/plan.md` obnoven z 166e9b1d
 - [ ] NEOVĚŘENO: celý propojený uložit/refresh průchod na hostované izolované session. V živých hrách se testovací stavby ani cesty nekupovaly/neumisťovaly.
 - [ ] NEOVĚŘENO: reálný dopad nové stavby/cesty po dalším tahu (test nesmí posunout živou hru).
 - [ ] Mimo Blok 1: voda/makroterén, vesnice/ložiska, předvolby, armády, kopie světa a vlastní obsah (Bloky 2–4).
-- [ ] Otevřeno mimo tento zásah: JV72O7 má current_turn=3, resolving_turn=4; editor zámek správně respektuje, neobnovoval jej.
+- [x] JV72O7: navazující zásah dokončil tah 3 do roku 4; viz sekce níže.
 
 
 ## Uzavírání tahu a editor — vlastníci a armády (2026-12-28)
