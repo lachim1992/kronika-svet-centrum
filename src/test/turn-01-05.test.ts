@@ -308,8 +308,8 @@ describe('TURN-01–05 eligible workers and coherent prior settlement',()=>{
       const realms=[{session_id:'s',...realm('old',1,{city:'a',wages_paid:5,rural_wages_paid:3,ownership_income_paid:2})}, {session_id:'s',...realm('new',2,{city:'a',wages_paid:20})}];
       const db=memoryDb({game_sessions:[{id:'s',current_turn:3}],cities:[row(),row('b',{status:'ruined'})],realm_resources:reversed?realms.reverse():realms,
         military_stacks:[{session_id:'s',owner_player:'p',soldiers:100,is_active:true}]});
-      await computeCanonicalEconomy(db,'s');
-      const snap=db.calls.find((c:any)=>c.name==='replace_goods_economy_projection').args.p_payload.result.snapshot;
+      await computeCanonicalEconomy(db,'s',{atomicPublish:reversed});
+      const snap=db.calls.find((c:any)=>c.name===(reversed?'publish_goods_projection':'replace_goods_economy_projection')).args.p_payload.result.snapshot;
       expect(snap.cities).toHaveLength(1);expect(snap.cities[0].soldiers).toBe(100);expect(snap.settledWages.a).toBe(20);
       expect(snap.settledRuralWages.a).toBeUndefined();expect(snap.settledOwnership.a).toBeUndefined();
       expect(snap.settlement.a.rural_arrears_closing).toBe(0);

@@ -14,7 +14,7 @@ Deno.serve(async req => {
   try {
     const {session_id}=await req.json();if(!session_id)throw Error("session_id required");
     const sb=createClient(Deno.env.get("SUPABASE_URL")!,Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-    const result=await computeCanonicalEconomy(sb,session_id,{onStage});
+    const result=await computeCanonicalEconomy(sb,session_id,{onStage,atomicPublish:true});
     onStage("complete");
     return new Response(JSON.stringify(result),{headers});
   } catch(e) {
