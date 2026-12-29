@@ -1,3 +1,4 @@
+import { MerchantPanel } from "./MerchantPanel";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { dispatchCommand } from "@/lib/commands";
@@ -280,6 +281,7 @@ const BuildingDetailSheet = ({
         {!loading && !entity && <p className="py-8 text-sm text-muted-foreground">Tuto stavbu se nepodařilo najít.</p>}
 
         {!loading && entity && <div className="mt-3 space-y-4 text-sm">
+          {canAct && city?.id && <MerchantPanel key={city.id+currentTurn} sessionId={sessionId} cityId={city.id} currentTurn={currentTurn} />}
           {entity.image_url && <img src={entity.image_url} alt={entity.name} className="h-40 w-full rounded-md object-cover" />}
 
           <div className="flex flex-wrap items-center gap-2">

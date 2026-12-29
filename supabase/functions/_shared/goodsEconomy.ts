@@ -1,3 +1,4 @@
+import { assignMerchants, type Assignment } from './merchants.ts';
 import { allocateRuralLabor, RURAL_WORKFORCE_SHARE } from './ruralGameplay.ts';
 import { fuelGuidance } from './fuelGuidance.ts';
 import { assertPhysicalTradeJournal } from './physicalTradeJournal.ts';
@@ -75,7 +76,7 @@ export interface Fame { city: string; good: string; name: string; streak: number
 export interface OpeningLot { qty: number; quality: number; origin: string }
 /** `lots` (optional) carries the previous turn's closing batch composition; must sum to qty. */
 export interface Opening { city: string; good: string; qty: number; quality: number; lots?: OpeningLot[] }
-export interface Snapshot { turn: number; goods: Good[]; cities: City[]; producers: Producer[]; edges: Edge[]; opening: Opening[]; fame: Fame[]; blockedTrade?: [string,string][];
+export interface Snapshot { merchants?:Assignment[]; turn: number; goods: Good[]; cities: City[]; producers: Producer[]; edges: Edge[]; opening: Opening[]; fame: Fame[]; blockedTrade?: [string,string][];
   /** Last COMMITTED turn's consumption share per city × good (read-only history, never written by refresh). */
   familiarity?: Record<string, Record<string, number>>;
   /** Last COMMITTED turn's city budget ratios; absent → bootstrap (unconstrained, flagged). */
@@ -994,9 +995,75 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
       sb.demand+=qty;b.demand-=fulfilled;shiftChannels(c.id,g.key,sub.key,fulfilled,qty,stateNeed);missing-=fulfilled;}
   }};
   substitute();
+  // Optional per-world merchant layer. Manufacturing still sources its own inputs.
+  const posts=snapshot.merchants?assignMerchants(cities,snapshot.edges,snapshot.blockedTrade,snapshot.merchants):new Map<string,Assignment[]>();
+  const deficit=(c:City,g:Good)=>{const b=stock(c.id,g.key);
+    return Math.max(0,b.demand-b.consumed_household-b.consumed_state-uncommittedStock(b));};
+  const policyOf=(c:City)=>IDEOLOGIES[c.ideology]||IDEOLOGIES.customary_local;
+  for(const [id,orders] of posts){
+    const hub=cityById.get(id)!;
+    for(const order of orders){
+      const src=cityById.get(order.partner)!;
+      for(const g of goods){
+        const b=stock(src.id,g.key);
+        const surplus=uncommittedStock(b)*(1-policyOf(src).retention)-b.demand*C.reserveTurns;
+        if(surplus<C.minLot)continue;
+        const first=route(src.cell,hub.cell,g);
+        if(!usablePath(first))continue;
+        const allotment=Math.min(surplus,first.capacity),share=order.domestic/100;
+        const local=Math.min(deficit(hub,g),allotment*share*(1-first.loss));
+        if(local>=C.minLot){
+          transfer(src,hub,g,local,'merchant_home',[],available(b)-allotment*share);
+          consume(hub,g);
+        }
+        let remaining=allotment*(1-share);
+        if(remaining<C.minLot)continue;
+        const reach=C.localReach+g.density+(g.strategic+g.prestige)*C.regionalReach;
+        if(first.cost>reach*policyOf(src).reach)continue;
+        // Preflight both legs. Never buy speculative stock, loop back through the
+        // origin, cross a blockade or count a shared segment's capacity twice.
+        const cost=priceOf(src.id,g.key),inbound=first.cost*policyOf(src).merchantFriction;
+        const landed=(cost+inbound+first.tolls+cost*(policyOf(hub).tariff+first.risk*C.priceRiskCost))/(1-first.loss);
+        const bids=orders.flatMap(target=>{
+          const dst=cityById.get(target.partner)!;
+          if(src===dst||tradeBlocked(src,dst)||deficit(dst,g)<C.minLot)return [];
+          const path=route(hub.cell,dst.cell,g);
+          if(!usablePath(path)||path.cost>reach*policyOf(hub).reach||path.cells.slice(1).some(cell=>first.cells.includes(cell)))return [];
+          const sale=priceOf(dst.id,g.key),freight=path.cost*policyOf(hub).merchantFriction;
+          const unit=sale*(1-path.loss)*(1-policyOf(dst).tariff)-landed-freight-path.tolls-sale*path.risk*C.priceRiskCost;
+          return unit>g.price*C.arbitrageMargin?[{dst,unit,sale,freight}]:[];
+        }).sort((a,b)=>b.unit-a.unit||a.dst.id.localeCompare(b.dst.id));
+        for(const {dst,unit,sale,freight} of bids){
+          if(remaining<C.minLot)break;
+          const a=route(src.cell,hub.cell,g),z=route(hub.cell,dst.cell,g);
+          if(!usablePath(a)||!usablePath(z))continue;
+          const mid=Math.min(Math.min(remaining,a.capacity,uncommittedStock(b))*(1-a.loss)*policyOf(hub).imports,
+            z.capacity,deficit(dst,g)/(1-z.loss)*policyOf(dst).imports);
+          if(mid<C.minLot)continue;
+          const qty=mid/(1-a.loss),end=mid*(1-z.loss),db=stock(dst.id,g.key),hb=stock(id,g.key);
+          const drawn=drawLots(b,qty),quality=lotQuality(drawn,b.quality);
+          // Cross-dock only these lots. Hub opening lots never replace this shipment.
+          for(const x of drawn)pushLot(db,x.qty*end/qty,x.quality,x.origin);
+          remaining-=qty;b.exported+=qty;requality(b);hb.exported+=mid;
+          const post=(from:City,to:City,path:Path,sent:number,received:number,price:number,wtp:number,transport:number,fees:number,reason:string,profit:number)=>{
+            const dest=stock(to.id,g.key);
+            dest.imported+=sent;dest.lost_transport+=sent-received;dest.lost_spoilage+=sent-received;
+            for(const e of path.edges)reserved.set(e.id,(reserved.get(e.id)||0)+sent*Math.max(1,g.bulk));
+            flows.push({source:from.id,destination:to.id,good:g.key,qty:sent,delivered:received,quality,reason,
+              path:path.cells,edges:path.edges.map(e=>e.id),via_hubs:[id],famous:null,
+              source_price:price,destination_price:wtp,destination_wtp:wtp,expected_margin:profit,
+              gross_value:received*wtp,transport_cost:sent*transport,tolls:fees,net_value:received*wtp-sent*transport-fees});
+          };
+          post(src,hub,a,qty,mid,cost,cost/(1-a.loss),inbound,qty*(a.tolls+cost*policyOf(hub).tariff),'merchant_in',0);
+          post(hub,dst,z,mid,end,landed,sale,freight,mid*z.tolls+end*sale*policyOf(dst).tariff,'merchant_resale',unit*mid);
+          consume(dst,g);
+        }
+      }
+    }
+  }
   // Aggregate only for reachable downstream demand, retaining local reserves first.
   for(const c of [...cities].sort((a,b)=>service(a)-service(b)||a.id.localeCompare(b.id)))for(const g of goods){
-    const hubId=hubs.get(key(c.id,g.key));if(!hubId)continue;const h=cityById.get(hubId)!;
+    const hubId=hubs.get(key(c.id,g.key));if(!hubId||posts.has(hubId)||posts.has(c.id))continue;const h=cityById.get(hubId)!;
     const downstream=cities.filter(d=>d.id===hubId||hubs.get(key(d.id,g.key))===hubId);
     let ancestor=hubs.get(key(hubId,g.key));const visited=new Set(downstream.map(d=>d.id));
     while(ancestor&&!visited.has(ancestor)){visited.add(ancestor);downstream.push(cityById.get(ancestor)!);ancestor=hubs.get(key(ancestor,g.key));}
@@ -1004,7 +1071,7 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
     const b=stock(c.id,g.key),policy=IDEOLOGIES[c.ideology]||IDEOLOGIES.customary_local;
     transfer(c,h,g,demand,'hub_aggregation',[h.id],b.demand*C.reserveTurns+available(b)*policy.retention);
   }
-  for(const c of cities){for(const g of goods){consume(c,g);const b=stock(c.id,g.key);let missing=Math.max(0,b.demand-b.consumed_household-b.consumed_state);
+  for(const c of cities){for(const g of goods){consume(c,g);if(posts.has(c.id))continue;const b=stock(c.id,g.key);let missing=Math.max(0,b.demand-b.consumed_household-b.consumed_state);
     for(const s of inputSources(c,g)){if(missing<C.minLot)break;const sb=stock(s.id,g.key);
       missing-=transfer(s,c,g,missing,'regional_redistribution',[s.id],sb.demand*C.reserveTurns);consume(c,g);}
     // Long distance is restricted to center-to-center trade, not every producer × city.
@@ -1020,6 +1087,7 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
   // reserves, margins and losses; nothing is created, and substitute() settles imported units
   // against the deficit with shifted demand provenance (no double counting).
   for(const c of cities)for(const g of goods){
+    if(posts.has(c.id))continue;
     const demandClass=basketSpec(g.basket)?.class;
     if(demandClass!=='critical_need'&&demandClass!=='basic_need')continue;
     let missing=Math.max(0,stock(c.id,g.key).demand-stock(c.id,g.key).consumed_household-stock(c.id,g.key).consumed_state);

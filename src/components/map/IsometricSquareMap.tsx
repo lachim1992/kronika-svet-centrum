@@ -1,3 +1,4 @@
+import { MerchantPanel } from "./MerchantPanel";
 import sprMountain from "@/assets/map/spr-mountain.png";
 import texGrass from "@/assets/map/tex-grass.jpg";
 import texRock from "@/assets/map/tex-rock.jpg";
@@ -2792,6 +2793,7 @@ export default function IsometricSquareMap({ sessionId, playerName, currentTurn 
           </p>}
         </section>}
 
+        {detailSection === "overview" && selectedCity && selectedCity.owner_player === playerName && <MerchantPanel key={selectedCity.id+currentTurn} sessionId={sessionId} cityId={selectedCity.id} currentTurn={currentTurn} />}
         {detailSection === "overview" && selectedCity && <section className="mt-4 space-y-2 border border-border/70 p-3">
           <div className="flex items-baseline justify-between">
             <h3 className="text-sm">Výroba a pracovní síla · {selectedCity.name}</h3>
