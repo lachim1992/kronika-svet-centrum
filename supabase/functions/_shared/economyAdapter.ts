@@ -74,7 +74,7 @@ export async function finalizeManagementReports(sb:any,session:string,turn:numbe
   const saved=await sb.rpc('update_goods_management_reports',{p_session:session,p_turn:turn,p_reports:reports});
   if(saved.error)throw saved.error;
 }
-export async function computeCanonicalEconomy(sb:any,session:string,options:{parcelPreview?:any[];readOnly?:boolean;onStage?:(stage:string)=>void}={}){
+export async function computeCanonicalEconomy(sb:any,session:string,options:{parcelPreview?:any[];readOnly?:boolean;atomicPublish?:boolean;onStage?:(stage:string)=>void}={}){
   options.onStage?.('load');
   const names=['goods','production_recipes','cities','province_nodes','city_buildings','building_templates','city_districts','military_stacks','realm_resources','road_segments','province_hexes','node_production_orders','structure_production_orders','laws','war_declarations','node_projects','hex_population'];
   const loaded=await Promise.all(names.map(t=>rows(sb,t,['goods','production_recipes','building_templates'].includes(t)?undefined:session)));
@@ -613,9 +613,9 @@ const priorPrices=prior?.prices?Object.fromEntries([...priorPrice]):undefined;
   if(options.readOnly)return payload;
   options.onStage?.('save_projection');
   const args={p_session:session,p_turn:turn,p_payload:payload};
-  const published=await sb.rpc('publish_goods_projection',args);
+  const published=options.atomicPublish?await sb.rpc('publish_goods_projection',args):null;
   // Only an absent RPC permits fallback. Never replay a timeout or failed transaction.
-  if(published.error?.code==='PGRST202'){
+  if(!published||published.error?.code==='PGRST202'){
     const saved=await sb.rpc('replace_goods_economy_projection',args);
     if(saved.error)throw saved.error;
     options.onStage?.('save_reports');
