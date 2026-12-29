@@ -307,19 +307,27 @@ describe('TURN-01–05 eligible workers and coherent prior settlement',()=>{
 const good=(key:string,basket='staple_food'):Good=>({key,basket,price:1,stage:'final',storable:true,bulk:1,density:30,perishability:0,storageLoss:0,storageCost:0,substitutability:1,strategic:0,prestige:0,transshipment:0,finalUse:true});
 const city=(id:string,x=0):City=>({id,owner:'p',name:id,cell:`${x},0`,population:800,classes:{peasants:800},soldiers:500,stability:1,irrigation:0,labor:{},market:2,storage:10,admin:0,security:1,guild:0,ideology:'open_merchant',coastal:false});
 const householdSnapshot=(stock:number,sub=false):Snapshot=>({turn:2,cities:[city('a')],goods:[good('raw_grain'),...(sub?[good('baked_staples')]:[])],producers:[],edges:[],fame:[],opening:[{city:'a',good:sub?'baked_staples':'raw_grain',qty:stock,quality:0}]});
+function expectConservation(r:ReturnType<typeof resolveGoodsEconomy>){
+  expect(r.balances.length).toBeGreaterThan(0);
+  for(const b of r.balances){
+    const supply=b.opening+produced(b)+b.imported;
+    const uses=b.exported+b.consumed_household+b.consumed_state+b.consumed_as_input+b.lost_spoilage+b.stored+b.capex;
+    expect(Math.abs(supply-uses)).toBeLessThanOrEqual(1e-6);
+  }
+}
 describe('TURN-01–05 household physical need vs state-first consumption',()=>{
   it.each([[2,0],[6,0.5],[10,1]])('stock %s: household coverage %s, military served first', (stock,coverage)=>{
     const r=resolveGoodsEconomy(householdSnapshot(stock));const b=r.balances[0];expect(b.demand).toBe(10);
     expect(b.consumed_state).toBe(2);expect(b.consumed_household).toBe(stock-2);
-    expect(r.cityAccounts[0].physical_need_coverage).toBeCloseTo(coverage,6);expect(r.conservation.ok).toBe(true);
+    expect(r.cityAccounts[0].physical_need_coverage).toBeCloseTo(coverage,6);expectConservation(r);
   });
   it('pure household case covers actual physical consumption',()=>{
     const s=householdSnapshot(4);s.cities[0].soldiers=0;const r=resolveGoodsEconomy(s);
-    expect(r.cityAccounts[0].physical_need_coverage).toBe(0.5);expect(r.conservation.ok).toBe(true);
+    expect(r.cityAccounts[0].physical_need_coverage).toBe(0.5);expectConservation(r);
   });
   it.each([2,6,10])('substitutes at stock %s preserve channels, state priority and physical conservation',stock=>{
     const r=resolveGoodsEconomy(householdSnapshot(stock,true));
-    expect(r.conservation.ok).toBe(true);
+    expectConservation(r);
     expect(r.balances.reduce((n,b)=>n+b.consumed_household+b.consumed_state,0)).toBeCloseTo(stock,6);
     const totals=r.demand.reduce((n,d)=>({need:n.need+d.channels.household_need,military:n.military+d.channels.military}),{need:0,military:0});
     expect(totals.need).toBeCloseTo(8,6);expect(totals.military).toBeCloseTo(2,6);
