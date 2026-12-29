@@ -237,13 +237,18 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
     if(!c){c=emptyChannels();demandComponents.set(k,c);}return c;};
   const addChannel=(city:string,good:string,channel:DemandChannel,qty:number)=>{
     if(!(qty>0))return;const c=componentsOf(city,good);c[channel]+=qty;};
-  /** Move demand (with its provenance mix) from one good to a substitute in the same basket. */
-  const shiftChannels=(city:string,from:string,to:string,removed:number,added:number)=>{
-    const src=componentsOf(city,from),total=channelTotal(src);
-    if(total<=C.epsilon)return;
-    const dst=componentsOf(city,to);
-    for(const channel of DEMAND_CHANNELS){const share=src[channel]/total;
-      src[channel]=Math.max(0,src[channel]-removed*share);dst[channel]+=added*share;}
+  /** Substitution moves unmet demand in the same state-first order as physical consumption. */
+  const shiftChannels=(city:string,from:string,to:string,removed:number,added:number,stateRemoved:number)=>{
+    const src=componentsOf(city,from),dst=componentsOf(city,to);
+    const householdChannels=new Set<DemandChannel>(['household_need','household_discretionary','fame']);
+    for(const household of [false,true]){
+      const channels=DEMAND_CHANNELS.filter(ch=>householdChannels.has(ch)===household);
+      const total=channels.reduce((sum,ch)=>sum+src[ch],0);
+      const moved=household?removed-stateRemoved:stateRemoved;
+      if(total<=C.epsilon||moved<=0)continue;
+      for(const ch of channels){const amount=moved*src[ch]/total;
+        src[ch]=Math.max(0,src[ch]-amount);dst[ch]+=amount*added/removed;}
+    }
   };
 
   const graph=buildRouteGraph(snapshot.edges);const reserved=new Map<string,number>();
@@ -947,7 +952,7 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
       sb.consumed_state+=stateQty;sb.consumed_household+=qty-stateQty;
       stateDemand.set(key(c.id,g.key),Math.max(0,(stateDemand.get(key(c.id,g.key))||0)-stateNeed));
       stateDemand.set(key(c.id,sub.key),(stateDemand.get(key(c.id,sub.key))||0)+stateQty);
-      sb.demand+=qty;b.demand-=fulfilled;shiftChannels(c.id,g.key,sub.key,fulfilled,qty);missing-=fulfilled;}
+      sb.demand+=qty;b.demand-=fulfilled;shiftChannels(c.id,g.key,sub.key,fulfilled,qty,stateNeed);missing-=fulfilled;}
   }};
   substitute();
   // Aggregate only for reachable downstream demand, retaining local reserves first.
@@ -1002,7 +1007,7 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
   for(const f of snapshot.fame.filter(f=>f.created!=null&&f.fame>0)){
     const origin=cityById.get(f.city),g=goodByKey.get(f.good);if(!origin||!g)continue;
     for(const c of cities.filter(c=>c.id!==origin.id&&c.market>0&&fameReachable(f,c,g))){
-      const wanted=c.population*C.fameDemand*f.fame/100*(budgetCaps.get(c.id)?.scale??1);
+      const wanted=c.population*C.fameDemand*f.fame/100*(budgetCaps.get(c.id)?.urban_scale??1);
       const b=stock(c.id,g.key);b.demand+=wanted;addChannel(c.id,g.key,'fame',wanted);
       const delivered=transfer(origin,c,g,wanted,'famous_good_demand',[],stock(origin.id,g.key).demand*C.reserveTurns);
       b.consumed_household+=delivered;
@@ -1111,8 +1116,8 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
   const accounts=cities.map(c=>{const own=goods.map(g=>({g,b:stock(c.id,g.key)}));
     const comp=(g:Good)=>componentsOf(c.id,g.key);
     const needs=own.filter(({g})=>basketSpec(g.basket)?.class==='critical_need'||basketSpec(g.basket)?.class==='basic_need')
-      .map(({g,b})=>{const ch=comp(g),tot=channelTotal(ch),hh=ch.household_need;
-        return {good:g.key,qty:hh,localPrice:priceOf(c.id,g.key),basePrice:g.price,consumed:tot>0?(b.consumed_household+b.consumed_state)*hh/tot:0};})
+      .map(({g,b})=>{const ch=comp(g),hh=ch.household_need,household=hh+ch.household_discretionary+ch.fame;
+        return {good:g.key,qty:hh,localPrice:priceOf(c.id,g.key),basePrice:g.price,consumed:household>0?b.consumed_household*hh/household:0};})
       .filter(x=>x.qty>0);
     const wish=own.reduce((s,{g})=>s+(comp(g).household_discretionary+comp(g).fame)*priceOf(c.id,g.key),0);
     const basketConsumption:Record<string,number[]>={};

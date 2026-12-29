@@ -3,6 +3,17 @@ export const ACTIVE_POP_WEIGHTS = { peasants: 1, burghers: 0.7, clerics: 0.2, wa
 export const DEFAULT_ACTIVE_POP_RATIO = 0.5;
 export const DEFAULT_MAX_MOBILIZATION = 0.3;
 const nonnegative = (n: unknown) => Math.max(0, Number(n) || 0);
+export const isGoodsCity = (city: any) => !!city.owner_player && (!city.status || city.status === 'ok');
+/** Allocate before rural population is attached; numerator and denominator share eligibility. */
+export function soldiersByGoodsCity(cities: any[], stacks: any[]) {
+  const eligible = cities.filter(isGoodsCity);
+  const population = new Map<string, number>();
+  for (const city of eligible) population.set(city.owner_player, (population.get(city.owner_player) ?? 0) + nonnegative(city.population_total));
+  const soldiers = new Map<string, number>();
+  for (const owner of population.keys()) soldiers.set(owner, actualSoldiers(stacks.filter(s => (s.owner_player ?? s.player_name) === owner)));
+  return new Map(eligible.map(city => [city.id, (population.get(city.owner_player) ?? 0) > 0
+    ? (soldiers.get(city.owner_player) ?? 0) * nonnegative(city.population_total) / population.get(city.owner_player)! : 0]));
+}
 export function computeActivePopRaw(cities: any[]): number {
   return Math.floor(cities.filter(c => !c.status || c.status === 'ok').reduce((sum, c) =>
     sum + Object.entries(ACTIVE_POP_WEIGHTS).reduce((n, [key, weight]) =>
@@ -85,9 +96,9 @@ export async function syncRealmMilitaryLedger(sb:any,session:string,player:strin
 export function computeWorkforceBreakdown(cities: any[], mobilizationRate: number,
   activePopRatioModifier = 0, maxMobilizationModifier = 0, soldiers = 0) {
   const activePopRaw = computeActivePopRaw(cities);
-  const effectiveRatio = Math.max(0.1, Math.min(0.9, DEFAULT_ACTIVE_POP_RATIO + activePopRatioModifier));
+  const effectiveRatio = Math.max(0.1, Math.min(0.9, DEFAULT_ACTIVE_POP_RATIO + (Number(activePopRatioModifier) || 0)));
   const effectiveActivePop = Math.floor(activePopRaw * effectiveRatio);
-  const maxMobilization = Math.max(0.05, Math.min(0.5, DEFAULT_MAX_MOBILIZATION + maxMobilizationModifier));
+  const maxMobilization = Math.max(0.05, Math.min(0.5, DEFAULT_MAX_MOBILIZATION + (Number(maxMobilizationModifier) || 0)));
   const clampedMobRate = Math.max(0, Math.min(1, mobilizationRate));
   const mobilized = nonnegative(soldiers);
   const workforce = Math.max(0, effectiveActivePop - mobilized);

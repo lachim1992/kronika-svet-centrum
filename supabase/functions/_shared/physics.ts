@@ -147,7 +147,7 @@ export function computeSettlementGrowth(
     };
   }
 
-  const stability = city.city_stability || 70;
+  const stability = city.city_stability ?? 70;
 
   // Growth rate: base + stability factor + war/famine factor
   const stabilityFactor = (stability - 50) / 200;
@@ -284,7 +284,7 @@ export function computeInfluence(input: InfluenceInput): InfluenceResult {
   const territorialScore = myProvinces.length * 20 + myCities.length * 10;
 
   const avgStability = myCities.length > 0
-    ? myCities.reduce((s, c) => s + (c.city_stability || 70), 0) / myCities.length
+    ? myCities.reduce((s, c) => s + (c.city_stability ?? 70), 0) / myCities.length
     : 50;
   const lawStabilityScore = myLaws.length * 5 + avgStability * 0.5;
 
@@ -443,7 +443,7 @@ export function evaluateRebellion(
   seedOffset = 0
 ): RebellionResult | null {
   if (city.status !== "ok") return null;
-  const stability = city.city_stability || 70;
+  const stability = city.city_stability ?? 70;
   if (stability >= REBELLION_STABILITY_THRESHOLD) return null;
 
   const rebelSeed = turnNumber * 23 + city.name.length * 7 + seedOffset;

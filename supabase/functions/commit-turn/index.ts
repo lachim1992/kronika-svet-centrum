@@ -1,3 +1,4 @@
+import { clampCityValue, populationAfterMigration, worldCityChanged, applyWorldRebellion } from "../_shared/turnCityState.ts";
 import { ruralTurn } from '../_shared/ruralGameplay.ts';
 import { turnJournal } from '../_shared/turnJournal.ts';
 import { economyFailure, guardedFiscal } from "../_shared/economyPhaseGuard.ts";
@@ -8,7 +9,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
   computeSettlementGrowth, needsDistress,
   computeInfluence, computeTension, evaluateRebellion,
-  REPUTATION_DELTAS, REPUTATION_DECAY,
+  REPUTATION_DELTAS, REPUTATION_DECAY, REBELLION_STABILITY_LOSS,
   computeTraitTensionModifier, computeTraitInfluenceModifier,
   evaluateMythAlignment, TRAIT_INTENSITY_THRESHOLD,
   TRAIT_DECAY_PER_TURN, TRAIT_DECAY_GRACE_TURNS,
@@ -1719,7 +1720,9 @@ async function runWorldTickEvents(supabase: any, sessionId: string, turnNumber: 
   // post-growth population. Migration only MOVES people (INVARIANT 1), so the
   // realm total after this block equals total after natural change.
   const cityEvents: any[] = [];
-  const postGrowthPop: Record<string, number> = {};
+  const worldPopulation: Record<string, ReturnType<typeof populationAfterMigration>> = {};
+  const runningStability = new Map<string, number>();
+  const runningLegitimacy = new Map<string, number>();
   const growthInfo: Record<string, {
     city: any; beforePop: number; afterGrowth: number; delta: number;
     stability: number; legitimacy: number; dev: number; housing: number;
@@ -1762,7 +1765,6 @@ async function runWorldTickEvents(supabase: any, sessionId: string, turnNumber: 
 
     const adjustedNewPop = Math.max(POPULATION_FLOOR, growth.newPop);
     const adjustedDelta = adjustedNewPop - city.population_total;
-    postGrowthPop[city.id] = adjustedNewPop;
 
     // Apply civ stability bonus
     const civStabBonus = ownerBonuses.stability_modifier || 0;
@@ -1770,9 +1772,11 @@ async function runWorldTickEvents(supabase: any, sessionId: string, turnNumber: 
 
     // Apply civ legitimacy bonus
     const civLegitBonus = ownerBonuses.legitimacy_base || 0;
-    const currentLegitimacy = city.legitimacy || 50;
+    const currentLegitimacy = city.legitimacy ?? 50;
     const adjustedLegitimacy = Math.max(0, Math.min(100, currentLegitimacy + Math.round(civLegitBonus * 0.1)));
 
+    runningStability.set(city.id, adjustedStability);
+    runningLegitimacy.set(city.id, adjustedLegitimacy);
     growthInfo[city.id] = {
       city,
       beforePop: city.population_total,
@@ -1799,7 +1803,7 @@ async function runWorldTickEvents(supabase: any, sessionId: string, turnNumber: 
         name: c.name,
         owner_player: c.owner_player,
         population_total: info?.afterGrowth ?? c.population_total,
-        city_stability: info?.stability ?? (c.city_stability || 70),
+        city_stability: info?.stability ?? (c.city_stability ?? 70),
         famine_turn: !!c.famine_turn || needsDistress(needsByCity[c.id]),
         housing_capacity: info?.housing ?? 400,
         // TODO(Phase E): wire demographic policies (open/closed gates) from
@@ -1875,15 +1879,12 @@ async function runWorldTickEvents(supabase: any, sessionId: string, turnNumber: 
       extraordinary_losses: 0, // famine/battle losses are applied by their own paths
     });
 
-    const changed = finalPop !== info.beforePop
-      || info.stability !== (city.city_stability || 70)
-      || info.legitimacy !== (city.legitimacy || 50)
-      || emigration > 0 || immigration > 0 || (local.immigration[city.id] || 0) > 0;
+    const localIn = local.immigration[city.id] || 0;
+    const layers = populationAfterMigration(city, info.afterGrowth, emigration, immigration, localIn);
+    worldPopulation[city.id] = layers; // Preserve every city BEFORE the unchanged shortcut.
+    const changed = worldCityChanged(city, layers, info.stability, info.legitimacy, info.dev, immigration + localIn, emigration);
     if (!changed) continue;
 
-    const localIn=local.immigration[city.id]||0;
-    const layers = normalizePopulationClasses(finalPop-localIn, city);
-    layers.population_total+=localIn; layers.population_peasants+=localIn;
     cityEvents.push({
       cityId: city.id,
       updates: {
@@ -1932,7 +1933,6 @@ async function runWorldTickEvents(supabase: any, sessionId: string, turnNumber: 
   results.cityEvents = cityEvents;
   results.growthCount = cityEvents.length;
   results.populationLedger = populationLedger;
-  if(populationLedger.length)await supabase.from('city_population_ledger').upsert(populationLedger,{onConflict:'session_id,city_id,turn_number'});
 
 
   // ═══ INFLUENCE → compute with trait + civ DNA modifiers ═══
@@ -2094,7 +2094,8 @@ async function runWorldTickEvents(supabase: any, sessionId: string, turnNumber: 
         const targetCities = (cities || []).filter((c: any) => c.owner_player === law.player_name);
         for (const city of targetCities) {
           const stabilityChange = effect.value > 0 ? -2 : 1;
-          const newStability = Math.max(0, Math.min(100, (city.city_stability || 70) + stabilityChange));
+          const newStability = clampCityValue(runningStability.get(city.id)! + stabilityChange);
+          runningStability.set(city.id, newStability);
           cityEvents.push({ cityId: city.id, updates: { city_stability: newStability } });
           lawEvents.push({ law: law.law_name, city: city.name, effect: effect.type });
         }
@@ -2102,7 +2103,8 @@ async function runWorldTickEvents(supabase: any, sessionId: string, turnNumber: 
       if (effect.type === "civil_reform") {
         const targetCities = (cities || []).filter((c: any) => c.owner_player === law.player_name);
         for (const city of targetCities) {
-          const newStability = Math.min(100, (city.city_stability || 70) + 3);
+          const newStability = clampCityValue(runningStability.get(city.id)! + 3);
+          runningStability.set(city.id, newStability);
           cityEvents.push({ cityId: city.id, updates: { city_stability: newStability } });
           lawEvents.push({ law: law.law_name, city: city.name, effect: effect.type });
         }
@@ -2156,13 +2158,19 @@ async function runWorldTickEvents(supabase: any, sessionId: string, turnNumber: 
   for (const city of (cities || [])) {
     const rebellion = evaluateRebellion(city, turnNumber);
     if (rebellion && rebellion.rebelled) {
-      // Losses apply to the post-growth population and keep classes consistent.
-      const basePop = postGrowthPop[city.id] ?? city.population_total;
-      const loss = applyPopulationLoss({ ...city, population_total: basePop }, rebellion.popLoss);
+      // Eligibility/roll/loss basis remain the opening snapshot; losses hit post-migration classes.
+      const ledgerIndex = populationLedger.findIndex(row => row.city_id === city.id);
+      if (!worldPopulation[city.id] || ledgerIndex < 0) throw new Error(`Missing world population for ${city.id}`);
+      const { loss, ledger } = applyWorldRebellion(worldPopulation[city.id], rebellion.popLoss, populationLedger[ledgerIndex]);
+      worldPopulation[city.id] = loss;
+      populationLedger[ledgerIndex] = ledger;
+      const oldStability = runningStability.get(city.id)!;
+      const newStability = Math.max(5, oldStability - REBELLION_STABILITY_LOSS);
+      runningStability.set(city.id, newStability);
       cityEvents.push({
         cityId: city.id,
         updates: {
-          city_stability: rebellion.newStability,
+          city_stability: newStability,
           population_total: loss.population_total,
           population_peasants: loss.population_peasants,
           population_burghers: loss.population_burghers,
@@ -2176,9 +2184,9 @@ async function runWorldTickEvents(supabase: any, sessionId: string, turnNumber: 
         player: "Systém", actor_type: "system",
         event_type: "rebellion", confirmed: true, truth_state: "canon",
         city_id: city.id, location: city.name,
-        note: `Vzpoura v ${city.name}! Ztráta ${rebellion.popLoss} obyvatel.`,
+        note: `Vzpoura v ${city.name}! Ztráta ${loss.actualLoss} obyvatel.`,
         importance: "critical",
-        reference: { cityId: city.id, cityName: city.name, popLoss: rebellion.popLoss, oldStability: rebellion.stability, newStability: rebellion.newStability },
+        reference: { cityId: city.id, cityName: city.name, popLoss: loss.actualLoss, oldStability, newStability },
       });
       reputationDeltas[city.owner_player] = (reputationDeltas[city.owner_player] || 0) + REPUTATION_DELTAS.rebellion_owner;
     }
@@ -2231,7 +2239,8 @@ async function runWorldTickEvents(supabase: any, sessionId: string, turnNumber: 
       // Apply legitimacy change to all player's cities
       const playerCities = (cities || []).filter((c: any) => c.owner_player === pName);
       for (const city of playerCities) {
-        const newLeg = Math.max(0, Math.min(100, (city.legitimacy || 50) + mythDelta));
+        const newLeg = clampCityValue(runningLegitimacy.get(city.id)! + mythDelta);
+        runningLegitimacy.set(city.id, newLeg);
         cityEvents.push({ cityId: city.id, updates: { legitimacy: newLeg } });
       }
       mythResults.push({ player: pName, mythDelta });
@@ -2276,6 +2285,13 @@ async function runWorldTickEvents(supabase: any, sessionId: string, turnNumber: 
     }
   }
   results.traitDecay = traitDecayResults;
+
+  // Finalize the WORLD ledger only after rebellion, inside the existing journal.atomic('world').
+  results.populationLedger = populationLedger;
+  if (populationLedger.length) {
+    const { error } = await supabase.from('city_population_ledger').upsert(populationLedger, { onConflict: 'session_id,city_id,turn_number' });
+    if (error) throw error;
+  }
 
   // ═══ PERSIST ALL EMITTED EVENTS ═══
   if (emittedEvents.length > 0) {

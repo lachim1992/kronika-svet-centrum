@@ -1,14 +1,16 @@
+import { stabilityAfterBonus, stabilityAfterFood, stabilityAfterNeeds } from "../_shared/turnCityState.ts";
+import { isPolisTier, requireTurnAccounts } from "../_shared/turnSettlement.ts";
 import { householdPurchaseCandidates } from "../_shared/householdPurchases.ts";
 import { accrueComposition, scaleAccrual } from "../_shared/constructionMaterials.ts";
 import { STRATEGIC_TIER_BONUSES } from "../_shared/strategicEffects.ts";
 import { planFiscalWrites } from '../_shared/atomicWrites.ts';
 import { treasuryBreakdown } from '../_shared/treasury.ts';
 import { capitalStockDelta } from "../_shared/productMarket.ts";
-import { computeWorkforceBreakdown, actualSoldiers, computeMilitaryLedgerPatch } from "../_shared/manpower.ts";
+import { computeWorkforceBreakdown, actualSoldiers, computeMilitaryLedgerPatch, workforceLawModifiers } from "../_shared/manpower.ts";
 import { promotedSettlementTier, applyPopulationLoss } from "../_shared/demographics.ts";
 import { TAX_MAX, laffer, governance, taxRevenue, sportFundingExpense as computeSportFunding } from '../_shared/fiscal.ts';
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { isNeedBasket, needStabilityDrift, waterShortageImpact } from "../_shared/demandModel.ts";
+import { isNeedBasket, waterShortageImpact } from "../_shared/demandModel.ts";
 import { foodShortageImpact } from '../_shared/foodShortage.ts';
 import { routeUpkeepDueThisTurn } from '../_shared/routeUpkeep.ts';
 import { settleWages } from '../_shared/wageSettlement.ts';
@@ -238,9 +240,12 @@ Deno.serve(async (req) => {
     }
 
     // ── Load cities ──
-    const { data: cities } = await supabase.from("cities").select("*")
+    const { data: cities, error: citiesError } = await supabase.from("cities").select("*")
       .eq("session_id", sessionId).eq("owner_player", playerName);
-    const myCities = cities || [];
+    if (citiesError) throw citiesError;
+    if (!cities) throw new Error("Missing city rows");
+    const myCities = cities;
+    const cityStability = new Map<string, number>(myCities.map((c: any) => [c.id, Number(c.city_stability ?? 50)]));
     const cityIds = myCities.map((c: any) => c.id);
 
     // ── LAYER B: FOOD & CONSUMPTION (post-trade city_market_baskets) ──
@@ -261,8 +266,9 @@ Deno.serve(async (req) => {
       supabase.from("economy_turn_ledgers").select("cityAccounts:committed_result->cityAccounts").eq("session_id", sessionId).lt("turn_number", currentTurn)
         .eq("committed", true).order("turn_number", { ascending: false }).limit(1).maybeSingle(),
     ]);
-    const accountsByCity = new Map<string, any>((((curLedgerRes.data as any)?.cityAccounts) || []).map((a: any) => [a.city, a]));
-    const prevAccountsByCity = new Map<string, any>((((prevLedgerRes.data as any)?.cityAccounts) || []).map((a: any) => [a.city, a]));
+    const validatedAccounts = requireTurnAccounts(curLedgerRes, prevLedgerRes, myCities);
+    const accountsByCity = validatedAccounts.accounts;
+    const prevAccountsByCity = validatedAccounts.previous;
     const stapleByCity = new Map<string, any>();
     for (const b of (myBasketRows as any[]) || []) {
       if (b.basket_key === "staple_food") stapleByCity.set(b.city_id, b);
@@ -388,15 +394,14 @@ Deno.serve(async (req) => {
     const { data: activeLaws } = await supabase.from("laws").select("structured_effects")
       .eq("session_id", sessionId).eq("player_name", playerName).eq("is_active", true);
 
-    let activePopModifier = 0, maxMobModifier = 0, taxRateModifier = 0;
+    const { active: activePopModifier, maxMobilization: maxMobModifier } = workforceLawModifiers(activeLaws || []);
+    let taxRateModifier = 0;
     let grainRationModifier = 0, tradeRestriction = 0;
 
     for (const law of (activeLaws || [])) {
       const effects = law.structured_effects as any[];
       if (!Array.isArray(effects)) continue;
       for (const eff of effects) {
-        if (eff.type === "active_pop_modifier") activePopModifier += (eff.value || 0);
-        if (eff.type === "max_mobilization_modifier") maxMobModifier += (eff.value || 0);
         if (eff.type === "tax_rate_percent") taxRateModifier += (eff.value || 0);
         if (eff.type === "grain_ration_modifier") grainRationModifier += (eff.value || 0);
         if (eff.type === "trade_restriction") tradeRestriction += (eff.value || 0);
@@ -696,13 +701,7 @@ Deno.serve(async (req) => {
 
       // Apply labor stability + strategic stability + prestige stability to city
       const stabilityDelta = laborStabilityBonus + strategicBonuses.stability_bonus * 0.1 + prestigeEffects.stabilityBonus * 0.1;
-      if (Math.abs(stabilityDelta) > 0.05) {
-        const currentStab = city.city_stability || 50;
-        const newStab = Math.max(0, Math.min(100, currentStab + stabilityDelta));
-        if (Math.round(newStab) !== Math.round(currentStab)) {
-          await supabase.from("cities").update({ city_stability: Math.round(newStab) }).eq("id", city.id);
-        }
-      }
+      cityStability.set(city.id, stabilityAfterBonus(cityStability.get(city.id)!, stabilityDelta));
 
       totalCityCapacity += cityCapacity;
       totalFaith += cityFaith;
@@ -712,16 +711,16 @@ Deno.serve(async (req) => {
       // Unreachable stock in another city cannot cure a local shortage.
       const shortage = foodShortageImpact(city.population_total || 0, cityDemand, cityFoodDeficit);
       const cityFamine = shortage.famine;
+      cityStability.set(city.id, stabilityAfterFood(cityStability.get(city.id)!, shortage.stabilityLoss));
 
       if (cityFamine) {
         famineCityCount++;
-        const newStability = Math.max(0, (city.city_stability ?? 50) - shortage.stabilityLoss);
-        const deathToll = shortage.deaths;
+        const requestedLoss = shortage.deaths;
         // Losses go through the shared helper so population_total always equals
         // the sum of the four classes (Phase A invariant).
-        const loss = applyPopulationLoss(city, deathToll);
-        await supabase.from("cities").update({
-          city_stability: newStability,
+        const loss = applyPopulationLoss(city, requestedLoss);
+        const deathToll = loss.actualLoss;
+        const { error: famineError } = await supabase.from("cities").update({
           population_total: loss.population_total,
           population_peasants: loss.population_peasants,
           population_burghers: loss.population_burghers,
@@ -730,6 +729,7 @@ Deno.serve(async (req) => {
           famine_turn: true,
           famine_consecutive_turns: (city.famine_consecutive_turns || 0) + 1,
         }).eq("id", city.id);
+        if (famineError) throw famineError;
 
 
         logEntries.push(`⚠️ Hladomor v ${city.name}! Ztráta ${deathToll} obyvatel.`);
@@ -743,14 +743,15 @@ Deno.serve(async (req) => {
 
       } else if (shortage.minor) {
         // RATIONING (5–15 % deficit): mild unrest, nobody dies, not a famine.
-        await supabase.from("cities").update({
-          city_stability: Math.max(0, (city.city_stability ?? 50) - shortage.stabilityLoss),
+        const { error: rationError } = await supabase.from("cities").update({
           famine_turn: false, famine_consecutive_turns: 0,
         }).eq("id", city.id);
+        if (rationError) throw rationError;
         logEntries.push(`🍞 ${city.name}: přídělový systém, chybí ${cityFoodDeficit.toFixed(2)} potravin.`);
       } else {
         if (city.famine_turn) {
-          await supabase.from("cities").update({ famine_turn: false, famine_consecutive_turns: 0 }).eq("id", city.id);
+          const { error } = await supabase.from("cities").update({ famine_turn: false, famine_consecutive_turns: 0 }).eq("id", city.id);
+          if (error) throw error;
         }
       }
 
@@ -1150,12 +1151,12 @@ Deno.serve(async (req) => {
     }
 
     // Mobilization unrest event
-    if (mobRate > 0.25 && faithMobWillingness <= 0) {
+    if (workforceBreakdown.actualRate > 0.25 && faithMobWillingness <= 0) {
       newEvents.push({
         event_type: "mobilization_pressure",
-        note: `Vysoká mobilizace (${Math.round(mobRate * 100)}%) způsobuje nepokoje. ${newFaith < 30 ? "Nízká víra zhoršuje situaci." : ""}`,
-        importance: mobRate > 0.4 ? "critical" : "important",
-        reference: { mobilization_rate: mobRate, faith: newFaith, production_penalty: mobProductionPenalty },
+        note: `Vysoká mobilizace (${Math.round(workforceBreakdown.actualRate * 100)}%) způsobuje nepokoje. ${newFaith < 30 ? "Nízká víra zhoršuje situaci." : ""}`,
+        importance: workforceBreakdown.actualRate > 0.4 ? "critical" : "important",
+        reference: { mobilization_rate: mobRate, actual_rate: workforceBreakdown.actualRate, faith: newFaith, production_penalty: mobProductionPenalty },
       });
     }
 
@@ -1196,7 +1197,8 @@ Deno.serve(async (req) => {
           else if (cityEcon.balance < 0) satDrift -= 2; // Deficit but covered by reserve
         }
 
-        loyDrift += city.city_stability > 60 ? 1 : city.city_stability < 30 ? -3 : 0;
+        const phaseStability = cityStability.get(city.id)!;
+        loyDrift += phaseStability > 60 ? 1 : phaseStability < 30 ? -3 : 0;
 
         const newSat = Math.max(0, Math.min(100, (f.satisfaction || 50) + satDrift));
         const newLoy = Math.max(0, Math.min(100, (f.loyalty || 50) + loyDrift));
@@ -1233,26 +1235,6 @@ Deno.serve(async (req) => {
     }
 
     // ══════════════════════════════════════════
-    // PERSIST NODE ANOMALY EVENTS
-    // ══════════════════════════════════════════
-    // Deduplicate: only create events that haven't been created this turn
-    for (const evt of newEvents) {
-      await supabase.from("game_events").insert({
-        session_id: sessionId,
-        event_type: evt.event_type,
-        player: playerName,
-        actor_type: "system",
-        note: evt.note,
-        importance: evt.importance,
-        confirmed: true,
-        truth_state: "canon",
-        turn_number: currentTurn,
-        city_id: evt.city_id || null,
-        reference: evt.reference || {},
-      });
-    }
-
-    // ══════════════════════════════════════════
     // PRESTIGE COMPUTATION (6 sub-types, hybrid)
     // ══════════════════════════════════════════
     // Military prestige: army size, battles won, strategic nodes
@@ -1280,7 +1262,7 @@ Deno.serve(async (req) => {
       .select("id", { count: "exact", head: true })
       .eq("session_id", sessionId).eq("is_ai_generated", true).eq("status", "completed")
       .in("city_id", cityIds.length > 0 ? cityIds : ["00000000-0000-0000-0000-000000000000"]);
-    const polisCount = myCities.filter((c: any) => c.settlement_level === "polis" || c.settlement_level === "metropolis").length;
+    const polisCount = myCities.filter((c: any) => isPolisTier(c.settlement_level)).length;
     const culturalPrestige = Math.min(100,
       (typeof wonderCount === 'number' ? wonderCount : 0) * 20 +
       (typeof uniqueCount === 'number' ? uniqueCount : 0) * 3 +
@@ -1440,9 +1422,9 @@ Deno.serve(async (req) => {
         const ritualSat = Number(baskets.find((b: any) => b.basket_key === "feast")?.satisfaction_score || 0);
 
         // Stability drift: critical needs set hard bands, fuel/clothing act slowly with a floor.
-        const needDrift = needStabilityDrift(needRows, Number(city.city_stability ?? 50));
-        let stabilityDrift = needDrift.drift;
-        stabilityDrift -= water.stabilityLoss;
+        const needDrift = stabilityAfterNeeds(cityStability.get(city.id)!, needRows, water.stabilityLoss);
+        const stabilityDrift = needDrift.drift;
+        cityStability.set(city.id, needDrift.stability);
 
         // PHASE A: process-turn is NOT a population writer. The staple-based
         // growth mutation was removed — commit-turn (turn-based) / world-tick
@@ -1450,31 +1432,28 @@ Deno.serve(async (req) => {
         // here; demand-driven growth returns in Phase D via the canonical
         // births/deaths model.
 
-        // Apply stability drift
-        const newStability = Math.max(0, Math.min(100, (city.city_stability || 50) + stabilityDrift));
-
-        if (stabilityDrift !== 0) {
-          await supabase.from("cities").update({ city_stability: newStability }).eq("id", city.id);
-        }
-
-
         // CRITICAL NEED CONSEQUENCE. Water is the only basket besides food with mortality.
         // The loss goes through the shared helper so population_total stays equal to the sum
         // of the four classes, and the row is re-read so an earlier famine write is not lost.
+        let waterDeaths = 0;
         if (water.deaths > 0) {
-          const { data: fresh } = await supabase.from("cities")
+          const { data: fresh, error: freshError } = await supabase.from("cities")
             .select("population_total, population_peasants, population_burghers, population_clerics, population_warriors")
             .eq("id", city.id).maybeSingle();
-          if (fresh) {
+          if (freshError) throw freshError;
+          if (!fresh) throw new Error(`Missing post-famine population for city ${city.id}`);
+          {
             const loss = applyPopulationLoss(fresh as any, water.deaths);
-            await supabase.from("cities").update({
+            waterDeaths = loss.actualLoss;
+            const { error: waterError } = await supabase.from("cities").update({
               population_total: loss.population_total,
               population_peasants: loss.population_peasants,
               population_burghers: loss.population_burghers,
               population_clerics: loss.population_clerics,
               population_warriors: loss.population_warriors,
             }).eq("id", city.id);
-            logEntries.push(`⚠️ Nedostatek pitné vody v ${city.name}! Ztráta ${water.deaths} obyvatel.`);
+            if (waterError) throw waterError;
+            logEntries.push(`⚠️ Nedostatek pitné vody v ${city.name}! Ztráta ${waterDeaths} obyvatel.`);
           }
         }
 
@@ -1482,10 +1461,10 @@ Deno.serve(async (req) => {
         if (water.band === 'severe' || water.band === 'critical') {
           newEvents.push({
             event_type: "goods_shortage_crisis",
-            note: `${city.name}: Nedostatek pitné vody — pokrytí ${Math.round(waterCoverage * 100)} %.${water.deaths > 0 ? ` Zemřelo ${water.deaths} obyvatel.` : " Zdraví a stabilita pod tlakem."}`,
+            note: `${city.name}: Nedostatek pitné vody — pokrytí ${Math.round(waterCoverage * 100)} %.${waterDeaths > 0 ? ` Zemřelo ${waterDeaths} obyvatel.` : " Zdraví a stabilita pod tlakem."}`,
             importance: water.band === 'critical' ? "critical" : "warning",
             city_id: city.id,
-            reference: { basket: 'drinking_water', coverage: waterCoverage, band: water.band, stability_drift: -water.stabilityLoss, death_toll: water.deaths },
+            reference: { basket: 'drinking_water', coverage: waterCoverage, band: water.band, stability_drift: -water.stabilityLoss, death_toll: waterDeaths },
           });
         }
 
@@ -1512,6 +1491,14 @@ Deno.serve(async (req) => {
           });
         }
       }
+    }
+
+    // Final stability is one buffered write per changed city, even without a market/basket read.
+    for (const city of myCities) {
+      const finalStability = cityStability.get(city.id)!;
+      if (finalStability === Number(city.city_stability ?? 50)) continue;
+      const { error } = await supabase.from("cities").update({ city_stability: finalStability }).eq("id", city.id);
+      if (error) throw error;
     }
 
     // ── Guild level progression ──
@@ -1559,7 +1546,7 @@ Deno.serve(async (req) => {
     }
 
     // Pop tax derived from goods layer (kept for backward compat in computed_modifiers)
-    const goodsPopTax = Math.round(totalPopulation * 0.002 * (1 + myCities.filter((c: any) => c.settlement_level === "polis" || c.settlement_level === "metropolis").length * 0.1));
+    const goodsPopTax = Math.round(totalPopulation * 0.002 * (1 + myCities.filter((c: any) => isPolisTier(c.settlement_level)).length * 0.1));
 
     const treasury = treasuryBreakdown({
       opening: Number(realm.gold_reserve || 0), closingBeforeRounding: newGoldReserve,
@@ -1569,7 +1556,7 @@ Deno.serve(async (req) => {
     });
     newGoldReserve = treasury.treasury_closing;
     const wageSettlementResult: any = settleWages(currentTurn,
-      myCities.map((c: any) => ({ city: c.id, ...(accountsByCity.get(c.id) || {}) })),
+      validatedAccounts.eligible.map((c: any) => accountsByCity.get(c.id)),
       (realm as any)?.computed_modifiers?.wage_settlement);
     const fiscalPatch = {
       grain_reserve: Math.round(globalGrainReserve),
@@ -1725,7 +1712,7 @@ Deno.serve(async (req) => {
       const upserts = myCities.filter((c: any) => (stockBy.get(c.id)?.last_turn ?? -1) < currentTurn).map((c: any) => {
         const acc = accountsByCity.get(c.id), prev = Number(stockBy.get(c.id)?.stock || 0);
         const d = capitalStockDelta({ stock: prev, valueAdded: Number(acc?.city_gdp || 0), needCoverage: Number(acc?.physical_need_coverage ?? 1),
-          stability: Number(c.city_stability ?? 50) / 100, taxRate: Number(acc?.household_taxes || 0) / Math.max(1e-9, Number(acc?.household_income || 0)) || 0,
+          stability: cityStability.get(c.id)! / 100, taxRate: Number(acc?.household_taxes || 0) / Math.max(1e-9, Number(acc?.household_income || 0)) || 0,
           devastated: c.status === "zpustošeno" });
         return { session_id: sessionId, city_id: c.id, stock: d.next, last_delta: d.delta, last_turn: currentTurn, detail: d };
       });
@@ -1743,6 +1730,26 @@ Deno.serve(async (req) => {
     // Canonical state is in realm_resources (updated above).
     // See DEPRECATION.md + docs/architecture/legacy-writer-audit.md
     // ══════════════════════════════════════════
+
+    // ══════════════════════════════════════════
+    // PERSIST NODE ANOMALY EVENTS
+    // ══════════════════════════════════════════
+    // Deduplicate: only create events that haven't been created this turn
+    for (const evt of newEvents) {
+      await supabase.from("game_events").insert({
+        session_id: sessionId,
+        event_type: evt.event_type,
+        player: playerName,
+        actor_type: "system",
+        note: evt.note,
+        importance: evt.importance,
+        confirmed: true,
+        truth_state: "canon",
+        turn_number: currentTurn,
+        city_id: evt.city_id || null,
+        reference: evt.reference || {},
+      });
+    }
 
     // ══════════════════════════════════════════
     // LOG

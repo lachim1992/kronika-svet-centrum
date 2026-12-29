@@ -1,3 +1,4 @@
+import { priorCitySettlements } from './turnSettlement.ts';
 import { villageStorageForCity } from './ruralSettlement.ts';
 import { constructionPointsByMaterial } from './constructionMaterials.ts';
 import { aggregateRuralPopulationByCity, ruralCatchments } from './ruralGameplay.ts';
@@ -7,7 +8,7 @@ import { STARTER_RESERVE_GOODS } from './starterEconomy.ts';
 import { suppressStarterLandExtraction } from './starterParcelPolicy.ts';
 import { parcelProducers, parcelClosing, parcelWorkshops } from './parcelEconomy.ts';
 import { resolveGoodsEconomy, produced, type Snapshot, type City, type Good, type Producer, type Edge } from './goodsEconomy.ts';
-import { actualSoldiers, workforceLawModifiers } from './manpower.ts';
+import { isGoodsCity, soldiersByGoodsCity, workforceLawModifiers } from './manpower.ts';
 import { staffingCapacity } from './cityDistricts.ts';
 import { ratedNodeCapacity } from './nodeCapacity.ts';
 import { IDEOLOGIES, BASKET_TIER, ECONOMY, normalizeLabor, INDUSTRIAL_INPUTS, HOUSEHOLD_GOODS, GOOD_FINAL_USE, GOOD_HOUSEHOLD } from './economyConfig.ts';
@@ -112,18 +113,16 @@ export async function computeCanonicalEconomy(sb:any,session:string,options:{par
   // Persisted city capital stock (process-turn is its only writer); tolerate a missing table.
   const capitalRows=await sb.from('city_capital_stock').select('city_id,stock').eq('session_id',session);
   const capitalByCity=new Map<string,number>((capitalRows.error?[]:capitalRows.data||[]).map((r:any)=>[r.city_id,nonnegative(r.stock)]));
-  const cities:City[]=db.cities.filter(c=>c.owner_player&&(!c.status||c.status==='ok')).map(c=>{
+  const allocatedSoldiers = soldiersByGoodsCity(db.cities, db.military_stacks);
+  const cities:City[]=db.cities.filter(isGoodsCity).map(c=>{
     const realm=db.realm_resources.find(r=>r.player_name===c.owner_player)||{};
     const lawModifiers=workforceLawModifiers(db.laws.filter(l=>l.player_name===c.owner_player));
-    const owned=db.cities.filter(x=>x.owner_player===c.owner_player);
-    const population=owned.reduce((s,x)=>s+nonnegative(x.population_total),0);
-    const soldiers=actualSoldiers(db.military_stacks.filter(s=>(s.owner_player??s.player_name)===c.owner_player));
     const buildings=db.city_buildings.filter(b=>b.city_id===c.id&&b.status==='completed');
     const effects=buildings.map(b=>({...db.building_templates.find(t=>t.id===b.template_id)?.effects,...b.effects}));
     return {id:c.id,name:c.name,owner:c.owner_player,cell:`${c.grid_x??c.province_q},${c.grid_y??c.province_r}`,province_id:c.province_id??null,population:nonnegative(c.population_total),
       activePopModifier:lawModifiers.active,maxMobModifier:lawModifiers.maxMobilization,
       classes:{peasants:nonnegative(c.population_peasants),burghers:nonnegative(c.population_burghers),clerics:nonnegative(c.population_clerics),warriors:nonnegative(c.population_warriors)},
-      soldiers:population?soldiers*nonnegative(c.population_total)/population:0,stability:nonnegative(c.city_stability??50)/100,
+      soldiers:allocatedSoldiers.get(c.id) ?? 0,stability:nonnegative(c.city_stability??50)/100,
       irrigation:nonnegative(c.irrigation_level),labor:normalizeLabor(c.labor_allocation||{}),
       // Every inhabited settlement keeps a baseline marketplace and granary even before dedicated
       // buildings exist; without it all surplus spoils and no trade can ever start.
@@ -513,7 +512,7 @@ export async function computeCanonicalEconomy(sb:any,session:string,options:{par
   // Owner income only when the settlement actually recorded it (older settlements predate the payout → proxy fallback).
   const settledOwnership:Record<string,number>={};
   const settlement:Record<string,{arrears_closing:number;producer_retained:number;producer_cash_closing:number;ownership_income_paid:number;rural_arrears_closing:number}>={};
-  for(const r of db.realm_resources as any[])for(const c of r?.computed_modifiers?.wage_settlement?.cities||[])if(c?.city){
+  for(const c of priorCitySettlements(db.realm_resources, cities, turn).values()){
     settledWages[c.city]=nonnegative(c.wages_paid);
     if(c.rural_wages_paid!=null&&Number.isFinite(Number(c.rural_wages_paid)))settledRuralWages[c.city]=nonnegative(c.rural_wages_paid);
     if(c.ownership_income_paid!=null&&Number.isFinite(Number(c.ownership_income_paid)))settledOwnership[c.city]=nonnegative(c.ownership_income_paid);
