@@ -18,3 +18,20 @@ První krok počítá vstupní tah. Další kroky přenášejí skladové šarž
 - `flows` počítá uskutečněné toky. Jejich počet nevypovídá o celkové hodnotě obchodu.
 
 Tento nástroj je určen pro porovnání krátkých scénářů. Nemění populaci, investice, stav surovinových ložisek, výrobní kapacity, vojenské rozkazy ani fiskální vypořádání. Při delším běhu se výsledky mohou výrazně odchýlit od živé hry.
+
+## Srovnání obchodníků
+
+```sh
+deno run --allow-read=/tmp/snapshot.json scripts/economyReplay.ts /tmp/snapshot.json 100 legacy
+deno run --allow-read=/tmp/snapshot.json scripts/economyReplay.ts /tmp/snapshot.json 100 merchants
+```
+
+Varianta `legacy` vypíná obchodníky. Varianta `merchants` nasadí obchodníky na všechny dosažitelné trhy všech hráčských měst a vyhradí 70 % nákladu domácím nákupům. Neutrální města vybírají partnery sama. Když není dostupná žádná hráčská trasa, zůstane původní režim. Varianta `baseline` zachovává uložená nastavení.
+
+Sleduj `needs[].unmet` pro každý koš zvlášť. V `merchantTrade` znamená `assignments` počet hráčských příkazů, `domesticPurchases` počet domácích nákupů a `resales` počet dokončených přeprodejů včetně neutrálních měst. Každý přeprodej se počítá jednou. Ukazatel `margin` odečítá nákup, dopravu, mýto a cla obou úseků, `expected` navíc zohledňuje riziko. Obě částky jsou před tržní daní a nepředstavují příjem státní pokladny.
+
+## Zpracování místních zásob
+
+S aktivními příkazy obchodníků dostanou v rámci zajištění základních potřeb přednost výroby, na které město má vstupy nebo navazující místní výrobu. Jde o předběžnou volbu pracovníků. Skutečné množství, kvalitu a průchodnost dopravy dál kontroluje výrobní výpočet.
+
+Neutrální provoz s objednávkou `prefer` může pro stejný výrobek využít více místní suroviny. Tři čtvrtiny podílu receptů bez plné dávky na skladě přejdou na recepty s dostupnou dávkou. Původní podíly se uchovají, aby se změna při opakovaném výpočtu nesčítala. Hráčské objednávky a uzamčené recepty si zachovají původní podíly.

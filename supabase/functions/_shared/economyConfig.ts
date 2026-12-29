@@ -2,6 +2,8 @@ import { GOODS } from './productionCatalog.ts';
 
 /** All new economy coefficients live here. Quantities and monetary values stay separate. */
 export const ECONOMY = {
+  neutralSpecializationShare:0.75,
+  merchantBaseRange:1, merchantMarketRange:0.5, merchantAdminRange:0.25, neutralMerchantLimit:3, neutralDomesticPct:70,
   epsilon: 1e-8, minLot: 0.01, transportUnitCost: 0.12, waterBulkEfficiency: 0.18,
   transshipmentCost: 0.15, reserveTurns: 0.25, householdRate: 0.012,
   irrigationGain: 0.1, qualityPremium: 0.15, localReach: 8, regionalReach: 24,
