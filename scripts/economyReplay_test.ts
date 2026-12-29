@@ -81,3 +81,21 @@ Deno.test("replay rejects invalid run length", () => {
     throw Error("accepted " + n);
   }
 });
+Deno.test("merchant benchmark never overwrites saved assignments", () => {
+  const s = fixture();
+  s.merchants = [{
+    city: "a",
+    partner: "unreachable",
+    owner: "p",
+    domestic: 25,
+  }];
+  const before = JSON.stringify(s);
+  const [base] = [...replay(s, 1)];
+  const [legacy] = [...replay(s, 1, "legacy")];
+  const [pilot] = [...replay(s, 1, "merchants")];
+  if (
+    base.merchantTrade.assignments !== 1 || legacy.merchantTrade.assignments ||
+    pilot.merchantTrade.assignments || pilot.merchantTrade.resales ||
+    pilot.merchantTrade.margin || JSON.stringify(s) !== before
+  ) throw Error("merchant scenario leaked");
+});

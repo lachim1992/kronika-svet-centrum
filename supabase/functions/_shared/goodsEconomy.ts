@@ -996,10 +996,32 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
   }};
   substitute();
   // Optional per-world merchant layer. Manufacturing still sources its own inputs.
-  const posts=snapshot.merchants?assignMerchants(cities,snapshot.edges,snapshot.blockedTrade,snapshot.merchants):new Map<string,Assignment[]>();
   const deficit=(c:City,g:Good)=>{const b=stock(c.id,g.key);
     return Math.max(0,b.demand-b.consumed_household-b.consumed_state-uncommittedStock(b));};
   const policyOf=(c:City)=>IDEOLOGIES[c.ideology]||IDEOLOGIES.customary_local;
+  const essentials=goods.filter(g=>SUBSISTENCE_TIERS[0].baskets.includes(g.basket));
+  const surplusFor=(src:City,g:Good,essential:boolean)=>{
+    const b=stock(src.id,g.key);
+    return uncommittedStock(b)*(essential?1:1-policyOf(src).retention)-b.demand*C.reserveTurns;
+  };
+  // Rank neutral suppliers by fraction of outstanding basic needs they can cover.
+  // This is a quote only. Real reservations and prices are checked again at dispatch.
+  const relief=(home:string,source:string)=>{
+    const hub=cityById.get(home)!,src=cityById.get(source)!;
+    let score=0;
+    for(const g of essentials){
+      const need=deficit(hub,g);
+      if(need<C.minLot)continue;
+      const excess=surplusFor(src,g,true);
+      if(excess<C.minLot)continue;
+      const path=route(src.cell,hub.cell,g);
+      if(!usablePath(path))continue;
+      const offered=Math.min(excess,path.capacity)*(1-path.loss)*policyOf(hub).imports;
+      if(offered>=C.minLot)score+=Math.min(1,offered/need)/(1+path.cost);
+    }
+    return score;
+  };
+  const posts=snapshot.merchants?assignMerchants(cities,snapshot.edges,snapshot.blockedTrade,snapshot.merchants,relief):new Map<string,Assignment[]>();
   for(const [id,orders] of posts){
     const hub=cityById.get(id)!;
     for(const order of orders){
@@ -1009,7 +1031,7 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
         // Local consumption is settled. Preserve the same emergency reserve as
         // regional redistribution, without stacking hub retention on essential goods.
         const essential=SUBSISTENCE_TIERS[0].baskets.includes(g.basket);
-        const surplus=uncommittedStock(b)*(essential?1:1-policyOf(src).retention)-b.demand*C.reserveTurns;
+        const surplus=surplusFor(src,g,essential);
         if(surplus<C.minLot)continue;
         const first=route(src.cell,hub.cell,g);
         if(!usablePath(first))continue;

@@ -1,4 +1,4 @@
-import { merchantNetwork } from './merchants.ts';
+import { merchantNetwork, merchantReceipts } from './merchants.ts';
 import { priorCitySettlements } from './turnSettlement.ts';
 import { villageStorageForCity } from './ruralSettlement.ts';
 import { constructionPointsByMaterial } from './constructionMaterials.ts';
@@ -524,7 +524,7 @@ export async function computeCanonicalEconomy(sb:any,session:string,options:{par
 const priorPrices=prior?.prices?Object.fromEntries([...priorPrice]):undefined;
   const snapshot:Snapshot={turn,goods,cities,producers,edges,opening,fame:prior?.famous||[],familiarity,budget,priorPrices,householdTaxRate,settledWages,settledRuralWages,settledOwnership,settlement,blockedTrade:db.war_declarations.filter(w=>['active','peace_offered'].includes(w.status)).map(w=>[w.declaring_player,w.target_player])};
   // A missing migration keeps the original solver. Do not mask DB failures.
-  let directory;
+  let directory:Record<string,{owner:string;markets:unknown;receipts?:unknown}>|undefined;
   if(options.atomicPublish&&!options.readOnly){
     const orders=await sb.rpc('load_city_merchants',{p_session:session});
     if(orders.error&&orders.error.code!=='PGRST202')throw orders.error;
@@ -537,6 +537,10 @@ const priorPrices=prior?.prices?Object.fromEntries([...priorPrice]):undefined;
   }
   options.onStage?.('solve');
   const physical=resolveGoodsEconomy(snapshot);
+  if(directory&&snapshot.merchants){
+    const receipts=merchantReceipts(physical.flows,new Map(db.goods.map(g=>[g.key,g.display_name])));
+    for(const [id,entry] of Object.entries(directory))entry.receipts=receipts.get(id)??[];
+  }
   options.onStage?.('reports');
   const management=Object.fromEntries(db.realm_resources.map(r=>[r.player_name,buildManagementReport(snapshot,physical,r,prior?.management?.[r.player_name])]));
   options.onStage?.('project');

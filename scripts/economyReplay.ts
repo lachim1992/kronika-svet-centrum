@@ -1,15 +1,45 @@
 // Run with deno run --allow-read=/path/to/input.json scripts/economyReplay.ts /path/to/input.json 5
 // Offline economics only. Does not advance the game calendar or persist any world data.
 import {
+  merchantNetwork,
+  merchantReceipts,
+} from "../supabase/functions/_shared/merchants.ts";
+import {
   resolveGoodsEconomy,
   type Snapshot,
 } from "../supabase/functions/_shared/goodsEconomy.ts";
 
 type Ledger = ReturnType<typeof resolveGoodsEconomy>;
-type Scenario = "baseline" | "no_roads" | "no_rivers" | "isolated";
+type Scenario =
+  | "legacy"
+  | "merchants"
+  | "baseline"
+  | "no_roads"
+  | "no_rivers"
+  | "isolated";
 
 function prepare(input: Snapshot, scenario: Scenario) {
   const snapshot = structuredClone(input);
+  if (scenario === "legacy") delete snapshot.merchants;
+  if (scenario === "merchants") {
+    const network = merchantNetwork(
+      snapshot.cities,
+      snapshot.edges,
+      snapshot.blockedTrade,
+    );
+    snapshot.merchants = snapshot.cities.filter((c) =>
+      !c.owner.startsWith("Neutral:")
+    )
+      .flatMap((c) =>
+        network(c).filter((m) => !m.reason).map((m) => ({
+          city: c.id,
+          owner: c.owner,
+          partner: m.id,
+          domestic: 70,
+        }))
+      );
+    if (!snapshot.merchants.length) delete snapshot.merchants;
+  }
   if (scenario === "isolated") snapshot.edges = [];
   if (scenario === "no_roads") {
     snapshot.edges = snapshot.edges.filter((e) => e.mode !== "road");
@@ -100,10 +130,21 @@ export function* replay(
       return {
         basket,
         active: active.length,
+        unmet: active.reduce((sum, row) => sum + row.unmet, 0),
         below85: active.filter((x) => x.unmet > 0.15 * x.demand).length,
       };
     });
+    const receipts = [...merchantReceipts(ledger.flows, new Map()).values()]
+      .flat();
+    const resales = receipts.filter((row) => row.partner !== null);
     const summary = {
+      merchantTrade: {
+        assignments: s.merchants?.length ?? 0,
+        domesticPurchases: receipts.length - resales.length,
+        resales: resales.length,
+        margin: resales.reduce((sum, row) => sum + (row.margin ?? 0), 0),
+        expected: resales.reduce((sum, row) => sum + (row.expected ?? 0), 0),
+      },
       scenario,
       turn: s.turn,
       elapsedMs: Math.round(elapsedMs),
@@ -126,10 +167,11 @@ if (import.meta.main) {
   const [file, count = "1", scenario = "baseline"] = Deno.args;
   if (
     !file ||
-    !["baseline", "no_roads", "no_rivers", "isolated"].includes(scenario)
+    !["legacy", "merchants", "baseline", "no_roads", "no_rivers", "isolated"]
+      .includes(scenario)
   ) {
     throw Error(
-      "Expected snapshot.json [steps] [baseline|no_roads|no_rivers|isolated]",
+      "Expected snapshot.json [steps] [baseline|legacy|merchants|no_roads|no_rivers|isolated]",
     );
   }
   const data = JSON.parse(await Deno.readTextFile(file));

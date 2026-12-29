@@ -23,7 +23,7 @@ grant execute on function public.load_city_merchants(uuid) to service_role;
 
 create function public.city_merchant_panel(p_session uuid,p_city uuid,p_turn integer)
 returns jsonb language plpgsql stable security definer set search_path=public,pg_temp as $$
-declare who text; listing jsonb; sales jsonb;
+declare who text; listing jsonb; receipts jsonb;
 begin
   select c.owner_player into who from cities c join game_sessions s on s.id=c.session_id
     where c.id=p_city and c.session_id=p_session and s.current_turn=p_turn and s.resolving_turn is null;
@@ -31,12 +31,11 @@ begin
     raise exception 'City unavailable or turn in progress';
   end if;
   select result->'merchantDirectory'->p_city::text,
-    (select jsonb_agg(jsonb_build_object('partner',f->'destination','good',f->'good','qty',f->'delivered','margin',f->'expected_margin'))
-       from jsonb_array_elements(committed_result->'flows') f where f->>'reason'='merchant_resale' and f->>'source'=p_city::text
-       and committed_result->'merchantDirectory'->p_city::text->>'owner'=who)
-    into listing,sales from economy_turn_ledgers where session_id=p_session and turn_number=p_turn;
+    case when committed and committed_result->'merchantDirectory'->p_city::text->>'owner'=who
+      then committed_result->'merchantDirectory'->p_city::text->'receipts' end
+    into listing,receipts from economy_turn_ledgers where session_id=p_session and turn_number=p_turn;
   if listing->>'owner' is distinct from who then return null; end if;
-  return jsonb_build_object('markets',listing->'markets','sales',coalesce(sales,'[]'::jsonb),
+  return jsonb_build_object('markets',listing->'markets','receipts',coalesce(receipts,'[]'::jsonb),
     'orders',coalesce((select jsonb_object_agg(partner_id::text,domestic_pct) from city_merchant_orders
     where session_id=p_session and city_id=p_city and owner_player=who),'{}'::jsonb));
 end;

@@ -4,11 +4,38 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 
 type Market = {id:string; name:string; cost:number|null; reach:number; capacity:number; reason:string|null};
-type Panel = {markets:Market[]; orders:Record<string,number>; sales:{partner:string; good:string; qty:number; margin:number}[]};
+type Receipt = {
+  origin:string; partner:string|null; good:string; qty:number; shipped:number;
+  purchase:number; freight:number; fees:number; revenue:number|null; margin:number|null; expected:number|null;
+};
+type Panel = {markets:Market[]; orders:Record<string,number>; receipts:Receipt[]};
+const fmt = new Intl.NumberFormat("cs-CZ",{maximumFractionDigits:4}).format;
+function TradeHistory({panel,turn}:{panel:Panel; turn:number}){
+  const name=(id:string)=>panel.markets.find(m=>m.id===id)?.name??"Bývalý trh";
+  const receipts=panel.receipts??[];
+  return <section className="space-y-2 border-y py-2">
+    <strong>Vyúčtování za tah {turn}</strong>
+    {!receipts.length && <p>Žádné dokončené nákupy ani reexporty.</p>}
+    {receipts.map((r,i)=><details key={i}>
+      <summary className="cursor-pointer">{r.good} · {name(r.origin)} → {r.partner?name(r.partner):"domů"} · {fmt(r.qty)}</summary>
+      <dl className="mt-1 grid grid-cols-[1fr_auto] gap-x-3 tabular-nums">
+        <dt>Odesláno / doručeno</dt><dd>{fmt(r.shipped)} / {fmt(r.qty)}</dd>
+        <dt>Nákup</dt><dd>{fmt(r.purchase)}</dd>
+        <dt>Doprava</dt><dd>{fmt(r.freight)}</dd>
+        <dt>Mýto a cla</dt><dd>{fmt(r.fees)}</dd>
+        {r.revenue!==null && <><dt>Tržba</dt><dd>{fmt(r.revenue)}</dd></>}
+        {r.margin!==null && <><dt>Marže před tržní daní</dt><dd>{fmt(r.margin)}</dd></>}
+        {r.expected!==null && <><dt>Odhad včetně rizika</dt><dd>{fmt(r.expected)}</dd></>}
+      </dl>
+    </details>)}
+    {receipts.some(r=>r.partner) && <p>Tržby vstupují do základu tržní daně. Marže patří obchodníkovi, stát ji nedostává celou.</p>}
+  </section>;
+}
 type Props = {sessionId:string; cityId:string; currentTurn:number};
 
 export function MerchantPanel({sessionId,cityId,currentTurn}:Props) {
   const [open,setOpen]=useState(false);
+  const [onlyActive,setOnlyActive]=useState(false);
   const [busy,setBusy]=useState(false);
   const [failed,setFailed]=useState(false);
   const [draft,setDraft]=useState<Record<string,number>>({});
@@ -37,11 +64,11 @@ export function MerchantPanel({sessionId,cityId,currentTurn}:Props) {
       query.isLoading?<p>Načítám trhy…</p>:!panel?<p>Čeká se na výpočet sítě novou verzí ekonomiky.</p>:<>
       <p className="my-2">Prvním obchodníkem přepneš nákupy města z automatiky na vybrané trhy a zapneš obchodníky neutrálních měst ve světě. Výroba nakupuje dál samostatně.</p>
       <p className="mb-2">Podíl určuje rozdělení dostupného nákladu u dodavatele. Reexport potřebuje druhý obsazený trh, poptávku a kladnou marži. Nevyužitý podíl zůstává u dodavatele.</p>
-      <strong>Prodeje za tah {currentTurn}</strong>
-      {!panel.sales.length && <p>Žádný reexport.</p>}
-      {panel.sales.map((sale,i)=><p key={i}>{panel.markets.find(m=>m.id===sale.partner)?.name} · {sale.good} × {sale.qty.toFixed(2)} · odhad marže {sale.margin.toFixed(2)}</p>)}
+      <TradeHistory panel={panel} turn={currentTurn}/>
       {failed && <p role="alert">Příkaz se nepodařilo potvrdit. Obnov přehled trhů.</p>}
-      {panel.markets.map(m=>{
+      <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={onlyActive} onChange={e=>setOnlyActive(e.target.checked)}/>Jen obsazené trhy ({Object.keys(panel.orders).length})</label>
+      {Object.keys(panel.orders).length===1 && <p>Pro reexport chybí druhý trh.</p>}
+      {panel.markets.filter(m=>!onlyActive||panel.orders[m.id]!==undefined).map(m=>{
         const active=panel.orders[m.id]!==undefined;
         const pct=draft[m.id]??panel.orders[m.id]??70;
         return <div key={m.id} className="mt-2 space-y-1 border-t pt-2">
