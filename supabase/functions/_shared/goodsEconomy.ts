@@ -1006,11 +1006,15 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
       const src=cityById.get(order.partner)!;
       for(const g of goods){
         const b=stock(src.id,g.key);
-        const surplus=uncommittedStock(b)*(1-policyOf(src).retention)-b.demand*C.reserveTurns;
+        // Local consumption is settled. Preserve the same emergency reserve as
+        // regional redistribution, without stacking hub retention on essential goods.
+        const essential=SUBSISTENCE_TIERS[0].baskets.includes(g.basket);
+        const surplus=uncommittedStock(b)*(essential?1:1-policyOf(src).retention)-b.demand*C.reserveTurns;
         if(surplus<C.minLot)continue;
         const first=route(src.cell,hub.cell,g);
         if(!usablePath(first))continue;
-        const allotment=Math.min(surplus,first.capacity),share=order.domestic/100;
+        const critical=essential&&hub.owner.startsWith('Neutral:');
+        const allotment=Math.min(surplus,first.capacity),share=critical&&deficit(hub,g)>C.minLot?1:order.domestic/100;
         const local=Math.min(deficit(hub,g),allotment*share*(1-first.loss));
         if(local>=C.minLot){
           transfer(src,hub,g,local,'merchant_home',[],available(b)-allotment*share);

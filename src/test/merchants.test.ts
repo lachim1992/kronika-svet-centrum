@@ -54,3 +54,12 @@ describe('merchant dispatch',()=>{
     expect(assignMerchants(s.cities,s.edges,[],[]).get('hub')).toEqual([{city:'hub',partner:'seller',owner:'Neutral:hub',domestic:100}]);
   });
 });
+it('a hungry neutral hub prioritizes its own needs and preserves seller reserves',()=>{
+  const s=world();
+  s.cities[1].owner='Neutral:hub';s.cities[0].ideology='customary_local';
+  s.opening[0].qty=18;
+  s.merchants=[];
+  const r=resolveGoodsEconomy(s);expectConservation(r);
+  expect(r.flows.find(f=>f.reason==='merchant_home')?.qty).toBeCloseTo(5.5);
+  expect(r.flows.some(f=>f.reason==='merchant_in')).toBe(false);
+});
