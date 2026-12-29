@@ -9,8 +9,9 @@ const run = url && session && player && city ? describe : describe.skip;
 
 run('allocate_construction_reserve (live SQL)', () => {
   it('debits once, retry is idempotent, release refunds exactly into the same buckets', async () => {
-    // @ts-ignore optional dev dependency for integration runs only
-    const { default: pg } = await import('pg');
+    // Only resolve the optional driver when the disposable integration DB is configured.
+    const driver = 'pg';
+    const { default: pg } = await import(/* @vite-ignore */ driver);
     const c = new pg.Client({ connectionString: url }); await c.connect();
     try {
       await c.query('BEGIN');

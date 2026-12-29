@@ -5,13 +5,21 @@ const headers = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Head
 
 Deno.serve(async req => {
   if(req.method === "OPTIONS") return new Response(null,{headers});
+  const started=performance.now();
+  let stage="request";
+  const onStage=(next:string)=>{
+    stage=next;
+    console.info("compute-trade-flows",stage,Math.round(performance.now()-started),"ms elapsed");
+  };
   try {
     const {session_id}=await req.json();if(!session_id)throw Error("session_id required");
     const sb=createClient(Deno.env.get("SUPABASE_URL")!,Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-    return new Response(JSON.stringify(await computeCanonicalEconomy(sb,session_id)),{headers});
+    const result=await computeCanonicalEconomy(sb,session_id,{onStage});
+    onStage("complete");
+    return new Response(JSON.stringify(result),{headers});
   } catch(e) {
     const error=e instanceof Error?e.message:typeof e==='object'&&e!==null?JSON.stringify(e):String(e);
-    console.error('compute-trade-flows failed',error);
-    return new Response(JSON.stringify({error}),{status:500,headers});
+    console.error('compute-trade-flows failed',stage,error);
+    return new Response(JSON.stringify({error}),{status:500,headers:{...headers,"x-economy-stage":stage}});
   }
 });

@@ -145,13 +145,21 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
     /** Staged fuel (C with fallback): physical coverage of the batch and output lost to the fallback. */
     fuel?:{coverage:number;fallback:number;batch:number;fueled:number;unfueled:number;lost_output:number;consumed:Record<string,number>}}[]=[];
   const priorFame=new Map(snapshot.fame.map(f=>[key(f.city,f.good),f]));
+  // Same mutable rows, indexed by city and product without allocating a composite
+  // string for each lookup. Keep balances in first-touch order for settlement.
+  const stockByCity=new Map(cities.map(c=>[c.id,new Map<string,Balance>()]));
   const stock=(city:string,good:string):Balance=>{
-    if(!cityById.has(city)||!goodByKey.has(good)) throw Error(`Invalid economy reference ${city}/${good}`);
-    const k=key(city,good);let b=balances.get(k);
-    if(!b){b={city,good,opening:0,produced_household:0,produced_node:0,produced_facility:0,produced_district:0,
+    const local=stockByCity.get(city);
+    const cached=local?.get(good);
+    if(cached)return cached;
+    if(!local||!goodByKey.has(good)) throw Error(`Invalid economy reference ${city}/${good}`);
+    const b:Balance={city,good,opening:0,produced_household:0,produced_node:0,produced_facility:0,produced_district:0,
       consumed_household:0,consumed_state:0,consumed_as_input:0,imported:0,exported:0,stored:0,lost_spoilage:0,
       lost_decay:0,lost_transport:0,lost_discard:0,lost_site_delivery:0,
-      unmet_demand:0,demand:0,quality:1,gross_output_value:0,intermediate_value:0,extraction_value:0,capex:0};balances.set(k,b)}return b;
+      unmet_demand:0,demand:0,quality:1,gross_output_value:0,intermediate_value:0,extraction_value:0,capex:0};
+    local.set(good,b);
+    balances.set(key(city,good),b);
+    return b;
   };
   const available=(b:Balance)=>Math.max(0,b.opening+produced(b)+b.imported-b.exported-b.consumed_household-b.consumed_state-b.consumed_as_input-b.lost_spoilage);
   // QUALITY LOTS: an in-pass composition of each balance's physical stock (not a second ledger —
@@ -197,8 +205,10 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
     const material=industrialInputsOf(city,good);
     const need=b.demand+material.reduce((t,x)=>t+x.planned,0)+Math.max(0,b.consumed_as_input-material.reduce((t,x)=>t+x.used,0));
     const coverage=need>C.epsilon?supply/need:(supply>C.epsilon?2:1);
-    const substitutes=(goodsByBasket.get(g.basket)||[]).filter(s=>s.key!==good&&s.substitutability>0)
-      .reduce((a,s)=>a+available(stock(city,s.key)),0);
+    let substitutes=0;
+    for(const s of goodsByBasket.get(g.basket)||[]){
+      if(s.key!==good&&s.substitutability>0)substitutes+=available(stock(city,s.key));
+    }
     const relief=1/(1+substitutes*Math.max(0.01,g.substitutability)/Math.max(1,need))
       /(1+n(c.storage)*C.priceStorageRelief);
     const shortage=Math.max(0,1-Math.min(1,coverage)),glut=Math.min(1,Math.max(0,coverage-1));
@@ -275,12 +285,33 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
     return !!o&&!tradeBlocked(o,dst)&&usablePath(route(o.cell,dst.cell,g,true));};
   const service=(c:City)=>c.market*C.marketPull+c.storage*C.storagePull+c.admin*C.adminPull+(graph.get(c.cell)?.length||0)*C.centralityPull;
   const hubs=new Map<string,string>();
-  // Nearest better serviced centers, per friction class; no name/population-based tiers.
-  for(const c of cities)for(const g of goods){let best=c.id,score=0;
-    for(const h of cities){if(h.id===c.id||service(h)<=service(c))continue;const p=route(c.cell,h.cell,g,true);if(!p)continue;
-      const a=service(h)*Math.max(0.1,h.security)/Math.pow(1+p.cost,C.hubDistanceExponent);
-      if(a>score&&p.cost<C.regionalReach){best=h.id;score=a;}}
-    if(best!==c.id)hubs.set(key(c.id,g.key),best);
+  // Hub scores only use the friction class and static city data. Keep
+  // per-good assignments in their original order for the public ledger.
+  const freightClasses=new Map(goods.map(g=>[g.key,routeFrictionClass(g)]));
+  const childrenByHub=new Map<string,Set<string>>();
+  for(const c of cities){
+    const nearest=new Map<string,string>();
+    for(const g of goods){
+      const group=freightClasses.get(g.key)!;
+      let best=nearest.get(group);
+      if(best===undefined){
+        best=c.id;
+        let score=0;
+        for(const h of cities){
+          if(h.id===c.id||service(h)<=service(c))continue;
+          const p=route(c.cell,h.cell,g,true);
+          if(!p)continue;
+          const a=service(h)*Math.max(0.1,h.security)/Math.pow(1+p.cost,C.hubDistanceExponent);
+          if(a>score&&p.cost<C.regionalReach){best=h.id;score=a;}
+        }
+        nearest.set(group,best);
+      }
+      if(best===c.id)continue;
+      hubs.set(key(c.id,g.key),best);
+      let children=childrenByHub.get(best);
+      if(!children)childrenByHub.set(best,children=new Set());
+      children.add(c.id);
+    }
   }
   /** Quality of the lots a FIFO draw of `amount` (only lots ≥ minQ) would take — read-only peek. */
   const peekQuality=(b:Balance,amount:number,minQ=-Infinity)=>{let rest=amount,q=0,t=0;
@@ -690,11 +721,19 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
     const otherNu=edible.filter(s=>s.key!==g.key).reduce((sum,s)=>sum+available(stock(c.id,s.key))*fv(s),0);
     return ownNeed+Math.max(0,needNu-otherNu)/Math.max(C.epsilon,fv(g));
   };
+  // Hubs and route costs are fixed for this solve. Never cache stock,
+  // prices, or remaining freight capacity: transfer checks those live.
+  const sourceOrder=new Map<string,City[]>();
   const inputSources=(c:City,g:Good)=>{
+    const cacheKey=key(c.id,freightClasses.get(g.key)!);
+    const cached=sourceOrder.get(cacheKey);
+    if(cached)return cached;
     const hub=hubs.get(key(c.id,g.key));
     // Only direct hinterland siblings/parent/children are considered in local clearing.
-    return cities.filter(s=>s.id!==c.id&&(s.id===hub||hubs.get(key(s.id,g.key))===c.id||
+    const ordered=cities.filter(s=>s.id!==c.id&&(s.id===hub||hubs.get(key(s.id,g.key))===c.id||
       (hub&&hubs.get(key(s.id,g.key))===hub))).sort((a,b)=>(route(a.cell,c.cell,g)?.cost??Infinity)-(route(b.cell,c.cell,g)?.cost??Infinity)||a.id.localeCompare(b.id));
+    sourceOrder.set(cacheKey,ordered);
+    return ordered;
   };
   /**
    * Stage two of industrial input sourcing: any reachable center on the same canonical route
@@ -1013,10 +1052,14 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
       b.consumed_household+=delivered;
     }
   }
+  // Production has settled. Calculate city totals once, in ledger order.
+  const cityTotals=new Map<string,number>();
+  for(const b of balances.values())cityTotals.set(b.city,(cityTotals.get(b.city)??0)+produced(b));
+  const distinctGoods=new Set(producers.filter(p=>p.distinctive).map(p=>key(p.city,p.recipe.good)));
   const famous: Fame[]=[];
   for(const c of cities)for(const g of goods){const b=stock(c.id,g.key),old=priorFame.get(key(c.id,g.key));
-    const output=produced(b)-b.produced_household,cityOutput=[...balances.values()].filter(x=>x.city===c.id).reduce((a,x)=>a+produced(x),0);
-    const distinctive=producers.some(p=>p.city===c.id&&p.recipe.good===g.key&&p.distinctive);
+    const output=produced(b)-b.produced_household,cityOutput=cityTotals.get(c.id)??0;
+    const distinctive=distinctGoods.has(key(c.id,g.key));
     // Export is NOT a gate: sustained, specialised, high-quality local production can become famous.
     const eligible=output>=C.fameMinOutput&&b.quality>=C.fameMinQuality&&c.guild>0&&distinctive&&output/Math.max(1,cityOutput)>=C.fameSpecialization;
     if(!old&&!eligible)continue;
@@ -1031,10 +1074,10 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
     if(created==null&&streak===0)continue; // fully deactivated brand: no premium, no branded demand
     famous.push({city:c.id,good:g.key,name:old?.name||`${c.name}: ${g.key}`,streak,fame,quality:b.quality,created,turn:snapshot.turn});
   }
-  const metrics=cities.map(c=>{const own=[...balances.values()].filter(b=>b.city===c.id);
+  const metrics=cities.map(c=>{const own=[...stockByCity.get(c.id)!.values()];
     const inbound=flows.filter(f=>f.destination===c.id),outbound=flows.filter(f=>f.source===c.id);
     const transit=flows.filter(f=>f.source!==c.id&&f.destination!==c.id&&f.path.includes(c.cell));
-    const children=cities.filter(d=>[...hubs.entries()].some(([k,h])=>k.startsWith(`${d.id}::`)&&h===c.id));
+    const children=cities.filter(d=>childrenByHub.get(c.id)?.has(d.id));
     const sum=(a:Flow[])=>a.reduce((s,f)=>s+f.gross_value,0),agg=sum(inbound.filter(f=>f.reason==='hub_aggregation'));
     const reexport=goods.reduce((value,g)=>value+Math.min(sum(inbound.filter(f=>f.good===g.key)),sum(outbound.filter(f=>f.good===g.key))),0);const production=own.reduce((s,b)=>s+b.gross_output_value,0);
     const roles:string[]=[];if(production>0)roles.push('producer');if(c.market>0)roles.push('local_market');if(agg>0)roles.push('collection_center');

@@ -74,7 +74,8 @@ export async function finalizeManagementReports(sb:any,session:string,turn:numbe
   const saved=await sb.rpc('update_goods_management_reports',{p_session:session,p_turn:turn,p_reports:reports});
   if(saved.error)throw saved.error;
 }
-export async function computeCanonicalEconomy(sb:any,session:string,options:{parcelPreview?:any[];readOnly?:boolean}={}){
+export async function computeCanonicalEconomy(sb:any,session:string,options:{parcelPreview?:any[];readOnly?:boolean;onStage?:(stage:string)=>void}={}){
+  options.onStage?.('load');
   const names=['goods','production_recipes','cities','province_nodes','city_buildings','building_templates','city_districts','military_stacks','realm_resources','road_segments','province_hexes','node_production_orders','structure_production_orders','laws','war_declarations','node_projects','hex_population'];
   const loaded=await Promise.all(names.map(t=>rows(sb,t,['goods','production_recipes','building_templates'].includes(t)?undefined:session)));
   const db=Object.fromEntries(names.map((name,i)=>[name,loaded[i]]));
@@ -95,6 +96,7 @@ export async function computeCanonicalEconomy(sb:any,session:string,options:{par
   const prior=previous?.committed_result??previous??null;
   const current=await query<any>('economy_turn_ledgers',()=>sb.from('economy_turn_ledgers')
     .select('opening:result->opening').eq('session_id',session).eq('turn_number',turn).maybeSingle());
+  options.onStage?.('assemble');
   const goods:Good[]=db.goods.map(g=>{
     const bk=basket(g.demand_basket);if(!basketSpec(bk))throw Error(`Unmapped basket for good ${g.key}: ${bk}`);
     const profile=g.friction_profile||{};
@@ -520,8 +522,11 @@ export async function computeCanonicalEconomy(sb:any,session:string,options:{par
   }
 const priorPrices=prior?.prices?Object.fromEntries([...priorPrice]):undefined;
   const snapshot:Snapshot={turn,goods,cities,producers,edges,opening,fame:prior?.famous||[],familiarity,budget,priorPrices,householdTaxRate,settledWages,settledRuralWages,settledOwnership,settlement,blockedTrade:db.war_declarations.filter(w=>['active','peace_offered'].includes(w.status)).map(w=>[w.declaring_player,w.target_player])};
+  options.onStage?.('solve');
   const physical=resolveGoodsEconomy(snapshot);
+  options.onStage?.('reports');
   const management=Object.fromEntries(db.realm_resources.map(r=>[r.player_name,buildManagementReport(snapshot,physical,r,prior?.management?.[r.player_name])]));
+  options.onStage?.('project');
   const result={...physical,opening,snapshot,management,contractNormalizations:contractNotes,
     ...(parcelMode?{parcelEcology:parcelClosing(producers,physical.diagnostics)}:{})};
   // Anchor every city on its own settlement node (node_subtype 'city'); only fall back to
@@ -606,12 +611,14 @@ const priorPrices=prior?.prices?Object.fromEntries([...priorPrice]):undefined;
     fulfillment_type:'canonical',min_quality:0,preferred_quality:0}));
   const payload={result,marketBaskets,demandBaskets,tradeFlows,basketFlows,realms,summaries,marketShares};
   if(options.readOnly)return payload;
+  options.onStage?.('save_projection');
   const saved=await sb.rpc('replace_goods_economy_projection',{p_session:session,p_turn:turn,p_payload:payload});if(saved.error)throw saved.error;
   /**
    * The management report is a read-only view of the projection just written, so a refresh must
    * republish it. Otherwise the production overview keeps showing the numbers frozen at the last
    * turn resolution while every other economy panel is already current.
    */
+  options.onStage?.('save_reports');
   const savedReports=await sb.rpc('update_goods_management_reports',{p_session:session,p_turn:turn,p_reports:management});
   if(savedReports.error)throw savedReports.error;
   return {ok:true,turn,flows:result.flows.length,balances:result.balances.length,blocked:result.diagnostics.filter(d=>d.blocked).length};
