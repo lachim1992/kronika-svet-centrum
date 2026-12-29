@@ -1,4 +1,5 @@
 // Run with deno run --allow-read=/path/to/input.json scripts/economyReplay.ts /path/to/input.json 5
+import { specializeNeutralProduction } from "../supabase/functions/_shared/neutralProduction.ts";
 // Offline economics only. Does not advance the game calendar or persist any world data.
 import {
   merchantNetwork,
@@ -107,7 +108,10 @@ export function* replay(
   const baskets = new Map(s.goods.map((g) => [g.key, g.basket]));
   for (let i = 0; i < steps; i++) {
     const start = performance.now();
-    const ledger = resolveGoodsEconomy(s);
+    const ledger = resolveGoodsEconomy({
+      ...s,
+      producers: specializeNeutralProduction(s),
+    });
     const elapsedMs = performance.now() - start;
     const coverage = ledger.cityAccounts.map((a) => a.physical_need_coverage);
     if (coverage.some((v) => !Number.isFinite(v))) {

@@ -49,7 +49,7 @@ export interface Producer { id: string; city: string; node?: string; cell?: stri
   /** Expected margin ratio at previous committed prices (proxy, not a landed-cost forecast). */
   expectedMarginProxy?: number;
   /** Player production order mode for this structure (loss warnings only; never changes it). */
-  order?: 'auto'|'prefer'|'lock' }
+  order?: 'auto'|'prefer'|'lock'; baseAllocation?:number }
 /** Canonical labour-market readout of one city. Derived, never a second population writer. */
 export interface CityLabor { city: string; population: number; urban_population?: number; rural_population?: number; economically_active: number; available_workforce: number;
   employed_total: number; unemployed_total: number; jobs_capacity: number; vacancies_total: number;
@@ -480,6 +480,32 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
     return Math.max(0,Math.min(m.max,m.base+n(c.guild)*m.guild+n(c.admin)*m.admin+Math.max(0,n(c.market))*m.market+clamp(c.stability)*m.stability));};
   for(const c of cities){
     const sectors:CityLabor['sectors']={};let jobsTotal=0,employedTotal=0,supplyTotal=0;
+    // When merchants are active, prefer a locally supplied chain over a
+    // high-output kitchen with no ingredients. This only ranks existing jobs.
+    // Outside suppliers remain eligible and the production pass alone draws stock.
+    const crewRank=new Map<string,number>();
+    if(snapshot.merchants?.length){
+      const local=producers.filter(p=>p.city===c.id&&jobsOf(p)>C.epsilon&&p.capacity>C.epsilon&&p.logistics>C.epsilon);
+      const inputs=new Map(local.map(p=>[p,p.recipe.inputs.filter(i=>!isFactor(i)&&!isStaged(i)&&i.qty>C.epsilon)]));
+      const supported=new Set<string>();
+      for(const p of local)for(const i of inputs.get(p)!){
+        if(stock(c.id,i.good).opening>C.epsilon)supported.add(i.good);
+      }
+      // Expand from real opening lots and direct sources. A circular chain
+      // without a seed never qualifies for priority.
+      for(let depth=0;depth<C.maxProductionPasses;depth++){
+        const next=new Set<string>();
+        for(const p of local){
+          if(crewRank.has(p.id)||!inputs.get(p)!.every(i=>supported.has(i.good)))continue;
+          crewRank.set(p.id,depth+1);
+          next.add(p.recipe.good);
+        }
+        if(!next.size)break;
+        for(const good of next)supported.add(good);
+      }
+    }
+    const crewOrder=(a:{p:Producer;per:number},b:{p:Producer;per:number})=>
+      (crewRank.get(a.p.id)??Infinity)-(crewRank.get(b.p.id)??Infinity)||b.per-a.per||a.p.id.localeCompare(b.p.id);
     // Pass 1: every sector's own labour pool and its own jobs (goods lines + trade services).
     const plan=(Object.keys(C.sectors) as Sector[]).map(sector=>{
       const supply=laborSupply(c,sector);
@@ -511,7 +537,7 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
       for(const tier of SUBSISTENCE_TIERS)for(const basket of tier.baskets){let need=subsistenceNeed(c,basket)*tier.share;
         const cands=r.own.filter(p=>goodByKey.get(p.recipe.good)?.basket===basket&&jobsOf(p)>C.epsilon)
           .map(p=>({p,per:subsistenceOutputPerJob(p,c)}))
-          .filter(x=>x.per>C.epsilon).sort((a,b)=>b.per-a.per||a.p.id.localeCompare(b.p.id));
+          .filter(x=>x.per>C.epsilon).sort(crewOrder);
         for(const {p,per} of cands){if(need<=C.epsilon)break;const take=Math.min(jobsOf(p),need/per);jobs+=take;need-=take*per;}}
       return jobs;};
     const crit=plan.map(r=>critJobsOf(r));
@@ -534,7 +560,7 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
         let target=subsistenceNeed(c,basket)*tier.share*(1+C.reserveTurns);
         const cands=r.own.filter(p=>p.source&&goodByKey.get(p.recipe.good)?.basket===basket&&goodByKey.get(p.recipe.good)?.storable===false&&jobsOf(p)>C.epsilon)
           .map(p=>({p,per:subsistenceOutputPerJob(p,c)}))
-          .filter(x=>x.per>C.epsilon).sort((a,b)=>b.per-a.per||a.p.id.localeCompare(b.p.id));
+          .filter(x=>x.per>C.epsilon).sort(crewOrder);
         for(const {p,per} of cands){const cap=Math.min(jobsOf(p),Math.max(0,target)/per);
           perishableCaps.set(p.id,cap);target-=cap*per;}
       }
@@ -551,7 +577,7 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
           let need=subsistenceNeed(c,basket)*tier.share;
           const cands=r.own.filter(p=>goodByKey.get(p.recipe.good)?.basket===basket&&jobsOf(p)>C.epsilon)
             .map(p=>({p,per:subsistenceOutputPerJob(p,c)}))
-            .filter(x=>x.per>C.epsilon).sort((a,b)=>b.per-a.per||a.p.id.localeCompare(b.p.id));
+            .filter(x=>x.per>C.epsilon).sort(crewOrder);
           for(const {p,per} of cands){if(left<=C.epsilon||need<=C.epsilon)break;
             const take=Math.min(left,employmentJobs(p)-(assigned.get(p.id)||0),need/per);if(take<=C.epsilon)continue;
             assigned.set(p.id,(assigned.get(p.id)||0)+take);left-=take;need-=take*per;priority+=take;}
@@ -850,15 +876,19 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
         const b=stock(c.id,i.good),required=(staged?Math.max(0,desired-stagedCovered):desired)*i.qty/Math.max(C.epsilon,p.recipe.qty)/deliveryRatio;
         // minQuality is checked on the lots that would actually be allocated, not the city average.
         const usable=()=>Math.max(0,Math.min(available(b)-foodReserve(c,ig),eligibleQty(b,iq)));
-        const industrial=industrialInputs.find(x=>x.producer===id&&x.good===i.good);
+        const industrial=industrialInputsOf(c.id,i.good).find(x=>x.producer===id);
         if(industrial)industrial.local=Math.max(industrial.local,Math.min(industrial.planned,usable()));
         let missing=Math.max(0,required-usable());
         // SOURCING: every eligible supplier (hinterland + reachable centers) ranked by LANDED cost,
         // subject to route capacity, source reserve, quality and diplomacy inside transfer().
         // Ranked at the price of the lots that would actually ship (eligible ≥ minQuality), not the city average.
         const minQ=iq;
-        const suppliers=[...inputSources(c,ig),...distantInputSources(c,ig)]
-          .filter(s=>minQ<=0||eligibleQty(stock(s.id,ig.key),minQ)>=C.minLot)
+        // The first pass records diagnostic quotes even for empty sources.
+        // On retries an empty source cannot supply a lot. Recheck live stock
+        // before pricing, so newly produced inputs are still eligible.
+        const quoted=acquisition.get(id)?.has(i.good);
+        const suppliers=quoted&&missing<C.minLot?[]:[...inputSources(c,ig),...distantInputSources(c,ig)]
+          .filter(s=>(!quoted&&minQ<=0)||eligibleQty(stock(s.id,ig.key),minQ)>=C.minLot)
           .map(s=>({s,cost:landed(s,c,ig,minQ,Math.max(missing,C.minLot))})).filter(x=>!!x.cost)
           .sort((a,b)=>a.cost!.landed-b.cost!.landed||a.s.id.localeCompare(b.s.id));
         const acq=acquisition.get(id)||new Map();acquisition.set(id,acq);
@@ -868,7 +898,7 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
           // LOCAL PROCESSOR PRIORITY: a source keeps the input its own still-pending staffed
           // processors plan to use this pass (no transport) before exporting it (live TEST02 t26:
           // Pole's mill flour was shipped away while Pole's own bakeries idled).
-          const localIndustrial=industrialInputs.reduce((a,x)=>a+(x.city===s.id&&x.good===ig.key&&pending.has(x.producer)?Math.max(0,x.planned-x.used):0),0);
+          const localIndustrial=industrialInputsOf(s.id,ig.key).reduce((a,x)=>a+(pending.has(x.producer)?Math.max(0,x.planned-x.used):0),0);
           const got=transfer(s,c,ig,missing,'production_input',hubs.has(key(s.id,ig.key))?[hubs.get(key(s.id,ig.key))!]:[],Math.max(foodReserve(s,ig),sb.demand-sb.consumed_household-sb.consumed_state,0)+localIndustrial,minQ);
           if(got>0){rec.qty+=got;rec.cost+=got*cost!.landed;rec.chosen ??= s.id;for(const part of LANDED_PARTS)rec.parts[part]+=got*cost![part];}
           missing-=got;}
@@ -900,7 +930,7 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
         const drawn=drawLots(b,shipped,mat?p.recipe.minQuality:-Infinity),usedQuality=lotQuality(drawn,b.quality),origins:Record<string,number>={};
         for(const x of drawn)origins[x.origin]=(origins[x.origin]||0)+x.qty;
         inputLots.push({good:i.good,qty:shipped,quality:usedQuality,origins,kind:kindOf(i)});
-        const industrial=industrialInputs.find(x=>x.producer===id&&x.good===i.good);if(industrial)industrial.used+=amount;
+        const industrial=industrialInputsOf(c.id,i.good).find(x=>x.producer===id);if(industrial)industrial.used+=amount;
         b.consumed_as_input+=amount;b.lost_spoilage+=shipped-amount;b.lost_transport+=shipped-amount;b.lost_site_delivery=(b.lost_site_delivery||0)+shipped-amount;requality(b);if(mat)minQuality=Math.min(minQuality,usedQuality);
         inputValue+=shipped*goodByKey.get(i.good)!.price*(1+usedQuality*C.qualityPremium);}
       // B factor wear: only wear × qty per output unit is physically consumed (never the whole stock).

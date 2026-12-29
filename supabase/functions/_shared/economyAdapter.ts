@@ -1,3 +1,4 @@
+import { specializeNeutralProduction } from './neutralProduction.ts';
 import { merchantNetwork, merchantReceipts } from './merchants.ts';
 import { priorCitySettlements } from './turnSettlement.ts';
 import { villageStorageForCity } from './ruralSettlement.ts';
@@ -535,6 +536,7 @@ const priorPrices=prior?.prices?Object.fromEntries([...priorPrice]):undefined;
         .map(c=>[c.id,{owner:c.owner,markets:network(c)}]));
     }
   }
+  snapshot.producers=specializeNeutralProduction(snapshot);
   options.onStage?.('solve');
   const physical=resolveGoodsEconomy(snapshot);
   if(directory&&snapshot.merchants){
