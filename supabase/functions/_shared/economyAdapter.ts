@@ -612,15 +612,16 @@ const priorPrices=prior?.prices?Object.fromEntries([...priorPrice]):undefined;
   const payload={result,marketBaskets,demandBaskets,tradeFlows,basketFlows,realms,summaries,marketShares};
   if(options.readOnly)return payload;
   options.onStage?.('save_projection');
-  const saved=await sb.rpc('replace_goods_economy_projection',{p_session:session,p_turn:turn,p_payload:payload});if(saved.error)throw saved.error;
-  /**
-   * The management report is a read-only view of the projection just written, so a refresh must
-   * republish it. Otherwise the production overview keeps showing the numbers frozen at the last
-   * turn resolution while every other economy panel is already current.
-   */
-  options.onStage?.('save_reports');
-  const savedReports=await sb.rpc('update_goods_management_reports',{p_session:session,p_turn:turn,p_reports:management});
-  if(savedReports.error)throw savedReports.error;
+  const args={p_session:session,p_turn:turn,p_payload:payload};
+  const published=await sb.rpc('publish_goods_projection',args);
+  // Only an absent RPC permits fallback. Never replay a timeout or failed transaction.
+  if(published.error?.code==='PGRST202'){
+    const saved=await sb.rpc('replace_goods_economy_projection',args);
+    if(saved.error)throw saved.error;
+    options.onStage?.('save_reports');
+    const reports=await sb.rpc('update_goods_management_reports',{p_session:session,p_turn:turn,p_reports:management});
+    if(reports.error)throw reports.error;
+  }else if(published.error)throw published.error;
   return {ok:true,turn,flows:result.flows.length,balances:result.balances.length,blocked:result.diagnostics.filter(d=>d.blocked).length};
 
 

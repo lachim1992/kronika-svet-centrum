@@ -358,11 +358,11 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
       *(reason==='production_input'?C.inputReachBonus:1);
     const transport=p.cost*policy.merchantFriction;
     if(p.cost>reach*policy.reach)return refuse(src,dst,g,reason,'beyond_reach');
-    const sd=priceDetail(src.id,g.key),sourcePrice=branded?sd.local_price/Math.max(C.epsilon,sd.fame_factor):sd.local_price,destinationPrice=priceOf(dst.id,g.key);
+    const sd=priceDetail(src.id,g.key),sourcePrice=branded?sd.local_price/Math.max(C.epsilon,sd.fame_factor):sd.local_price,dd=priceDetail(dst.id,g.key),destinationPrice=dd.local_price;
     const risk=p.edges.reduce((a,e)=>a+n(e.risk),0)*C.priceRiskCost*destinationPrice;
     // Origin-specific WTP: destination base valuation × the good's OWN origin fame premium
     // (destination's own fame factor removed). A factory buying an input pays no fame premium.
-    const dd=priceDetail(dst.id,g.key),baseWTP=branded?dd.local_price/Math.max(C.epsilon,dd.fame_factor):destinationPrice;
+    const baseWTP=branded?dd.local_price/Math.max(C.epsilon,dd.fame_factor):destinationPrice;
     const destinationWTP=branded&&reason!=='production_input'?baseWTP*(1+premium):baseWTP;
     // ONE economics for every guard: sourcePrice + destination WTP + transport + tolls + tariff + risk.
     const margin=destinationWTP*(1-p.loss)*(1-targetPolicy.tariff)-sourcePrice-transport-p.tolls-risk;
