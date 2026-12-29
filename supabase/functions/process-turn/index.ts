@@ -165,6 +165,7 @@ function findRoutePath(
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
+  let failureStatus = 400;
   try {
     // `allowCapexAccrual` is passed as true by commit-turn ONLY when the whole Layer B
     // pipeline succeeded. Stale goods data must never fund construction stock.
@@ -174,6 +175,8 @@ Deno.serve(async (req) => {
 
     if (!sessionId || !playerName) throw new Error("Missing sessionId or playerName");
 
+    // From here, failures concern server data or persistence, not request validation.
+    failureStatus = 500;
     let supabase = createClient(
       Deno.env.get("SUPABASE_URL")!,
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
@@ -1817,7 +1820,7 @@ Deno.serve(async (req) => {
 
   } catch (err: any) {
     return new Response(JSON.stringify({ error: err.message }), {
-      status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      status: failureStatus, headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
 });

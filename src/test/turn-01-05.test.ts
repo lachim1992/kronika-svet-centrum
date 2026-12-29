@@ -47,7 +47,7 @@ function memoryDb(tables: Record<string, any[]> = {}) {
           for(const [k,asc] of sort.slice().reverse()) source.sort((a,b)=>(a[k]>b[k]?1:a[k]<b[k]?-1:0)*(asc?1:-1));
           source=source.slice(lo,Math.min(hi+1,lo+limit));
           const project=(r:any)=>cols==='*'||cols.includes('(')?structuredClone(r):Object.fromEntries(cols.split(',').map(c=>{
-            const [alias,path]=c.split(':');return [alias, path?path.split('->').reduce((v,k)=>v?.[k],r):r[alias]];
+            const [alias,path]=c.trim().split(':');return [alias, path?path.split('->').reduce((v,k)=>v?.[k],r):r[alias]];
           }));
           return {data:single?source[0]?project(source[0]):null:source.map(project),error:null,count:source.length};
         }).then(resolve,reject); },
@@ -117,14 +117,27 @@ describe('TURN-01–05 fiscal persistence',()=>{
   });
   it.each(['missing market','failed basket fetch'])('food penalty survives %s',async(mode)=>{
     const db=fiscalDb();db.tables.city_market_baskets[0].unmet_demand=100;
-    if(mode==='missing market')db.tables.province_nodes=[];else db.failures.add('demand_baskets:select');
+    if(mode==='missing market')db.tables.province_nodes=[];
+    else {
+      db.failures.add('demand_baskets:select');
+      expect((await process(db)).status).toBe(500);
+      expect(fiscalCall(db)).toBeUndefined();
+      expect(db.tables.cities[0].city_stability).toBe(60);
+      db.failures.clear();
+      db.tables.demand_baskets=[]; // retry with a successful empty read
+    }
     expect((await process(db)).status).toBe(200);expect(db.tables.cities[0].city_stability).toBe(55);
   });
   it('isolates two cities, including rationing and zero needs drift',async()=>{
-    const db=fiscalDb([row(),row('b',{city_stability:30})],needs(0.8,0.8));
+    const db=fiscalDb([row(),row('b',{city_stability:30})],needs(0.6,1));
     db.tables.city_market_baskets[0].unmet_demand=10;
     expect((await process(db)).status).toBe(200);expect(db.tables.cities.map((c:any)=>c.city_stability)).toEqual([59,30]);
     expect(db.tables.cities[0].famine_turn).toBe(false);
+  });
+  it('applies the independent water penalty at 80% even with zero aggregate drift',async()=>{
+    const db=fiscalDb([row()],needs(0.8,0.8));
+    expect((await process(db)).status).toBe(200);
+    expect(db.tables.cities[0].city_stability).toBe(58);
   });
   it.each([50,51])('food then water report only actual losses at opening %s',async(pop)=>{
     const db=fiscalDb([row('a',{population_total:pop,population_peasants:pop})],needs(0,0));
