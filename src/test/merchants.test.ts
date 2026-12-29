@@ -16,7 +16,7 @@ function world(domestic=50):Snapshot {
   const cities=['seller','hub','buyer'].map((id,i)=>({...city(id,i),owner:id}));
   return {cities,turn:2,goods:[{...good('raw_grain'),price:20,perishability:.1}],producers:[],fame:[],
     opening:[{city:'seller',good:'raw_grain',qty:100,quality:1}],
-    edges:[0,1].map(i=>({id:String(i),from:cities[i].cell,to:cities[i+1].cell,cost:1,capacity:8})),
+    edges:[0,1].map(i=>({id:String(i),from:cities[i].cell,to:cities[i+1].cell,cost:1,capacity:8,mode:'road' as const,risk:0,toll:0,border:0})),
     merchants:['seller','buyer'].map(partner=>({city:'hub',owner:'hub',partner,domestic}))};
 }
 describe('merchant dispatch',()=>{
