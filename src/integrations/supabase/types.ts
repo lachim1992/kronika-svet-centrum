@@ -14622,6 +14622,10 @@ export type Database = {
         }
         Returns: Json
       }
+      publish_goods_projection: {
+        Args: { p_payload: Json; p_session: string; p_turn: number }
+        Returns: undefined
+      }
       read_economy_management: {
         Args: { p_player: string; p_session: string; p_turn: number }
         Returns: Json
