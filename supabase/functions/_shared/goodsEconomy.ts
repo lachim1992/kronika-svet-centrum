@@ -186,6 +186,15 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
     if(rest>1e-12)out.push({qty:rest,quality:b.quality,origin:b.city});return out;};
   /** Physical quantity in lots meeting a recipe's minimum quality (the actual allocatable batch). */
   const eligibleQty=(b:Balance,minQ:number)=>minQ<=0?available(b):syncLots(b).reduce((t,x)=>t+(x.quality>=minQ-1e-12?x.qty:0),0);
+  // LOT HISTORY: every successful pass of one producer adds its actual draws here (each draw once),
+  // so input_lots and B wear describe the whole turn, not only the last pass. Observational only.
+  type InputLot={good:string;qty:number;quality:number;origins:Record<string,number>;kind?:string};
+  const lotHistory=new Map<string,InputLot[]>();
+  const recordLots=(producer:string,good:string,kind:string,drawn:Lot[],fallbackQuality:number)=>{const qty=drawn.reduce((s,x)=>s+x.qty,0);if(!(qty>0))return;
+    const h=lotHistory.get(producer)||[];lotHistory.set(producer,h);let e=h.find(x=>x.good===good&&x.kind===kind);
+    if(!e){e={good,qty:0,quality:0,origins:{},kind};h.push(e);}
+    e.quality=(e.quality*e.qty+lotQuality(drawn,fallbackQuality)*qty)/(e.qty+qty);e.qty+=qty;
+    for(const x of drawn)e.origins[x.origin]=(e.origins[x.origin]||0)+x.qty;};
   const lotQuality=(d:Lot[],fallback:number)=>{const t=d.reduce((s,x)=>s+x.qty,0);return t>0?d.reduce((s,x)=>s+x.qty*x.quality,0)/t:fallback;};
   const add=(b:Balance,qty:number,quality:number,channel:Channel,source=false)=>{
     pushLot(b,qty,quality,b.city);
@@ -883,7 +892,7 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
       for(const [edge,load] of loadByEdge){const e=edgeById.get(edge)!;qty=Math.min(qty,Math.max(0,e.capacity-(reserved.get(edge)||0))/load);}
       if(qty<=C.epsilon){if(desired<=C.epsilon){diagnostics.push({producer:id,good:g.key,capacity:p.capacity,realized:0,factors,...labor,inputs,
         blocked:jobs>C.epsilon&&staffed<=C.epsilon?'no_workers':'capacity_labor_or_staffing'});pending.delete(id);}continue;}
-      let inputValue=0,minQuality=Infinity;const inputLots:NonNullable<typeof diagnostics[number]['input_lots']>=[];
+      let inputValue=0,minQuality=Infinity;
       // STAGED FUEL: the batch share covered by physical fuel (alternatives in order); the rest runs on
       // the fallback, so the same materials yield less output. Only stock actually present is drawn.
       const stagedInputs=flowInputs.filter(isStaged);let unfueled=qty;const fuelUse=new Map<KindedInput,number>();
@@ -896,17 +905,15 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
         if(staged&&amount<=C.epsilon)continue;
         const shipped=amount/(1-(inputPaths.get(i.good)?.loss||0));
         // Quality of the batch actually drawn (FIFO lots), not the average of all city stock.
-        const drawn=drawLots(b,shipped,mat?p.recipe.minQuality:-Infinity),usedQuality=lotQuality(drawn,b.quality),origins:Record<string,number>={};
-        for(const x of drawn)origins[x.origin]=(origins[x.origin]||0)+x.qty;
-        inputLots.push({good:i.good,qty:shipped,quality:usedQuality,origins,kind:kindOf(i)});
+        const drawn=drawLots(b,shipped,mat?p.recipe.minQuality:-Infinity),usedQuality=lotQuality(drawn,b.quality);
+        recordLots(id,i.good,kindOf(i),drawn,b.quality);
         const industrial=industrialInputs.find(x=>x.producer===id&&x.good===i.good);if(industrial)industrial.used+=amount;
         b.consumed_as_input+=amount;b.lost_spoilage+=shipped-amount;b.lost_transport+=shipped-amount;b.lost_site_delivery=(b.lost_site_delivery||0)+shipped-amount;requality(b);if(mat)minQuality=Math.min(minQuality,usedQuality);
         inputValue+=shipped*goodByKey.get(i.good)!.price*(1+usedQuality*C.qualityPremium);}
       // B factor wear: only wear × qty per output unit is physically consumed (never the whole stock).
       for(const f of p.recipe.inputs.filter(isFactor)){const b=stock(c.id,f.good),w=Math.min(available(b),qty*f.qty*wearOf(f)/p.recipe.qty);
-        if(w<=C.epsilon)continue;const drawn=drawLots(b,w),wq=lotQuality(drawn,b.quality),origins:Record<string,number>={};
-        for(const x of drawn)origins[x.origin]=(origins[x.origin]||0)+x.qty;
-        inputLots.push({good:f.good,qty:w,quality:wq,origins,kind:'factor'});
+        if(w<=C.epsilon)continue;const drawn=drawLots(b,w),wq=lotQuality(drawn,b.quality);
+        recordLots(id,f.good,'factor',drawn,b.quality);
         b.consumed_as_input+=w;requality(b);inputValue+=w*goodByKey.get(f.good)!.price*(1+wq*C.qualityPremium);}
       const lostOutput=stagedInputs.length?unfueled*(1-fallback):0;
       qty=batch-lostOutput;
@@ -922,7 +929,7 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
       for(const [edge,load] of loadByEdge)reserved.set(edge,(reserved.get(edge)||0)+qty*load);
       const total=(realized.get(id)||0)+qty;realized.set(id,total);
       const diagnostic={producer:id,good:g.key,capacity:p.capacity,realized:total,factors:{...factors,inputs:target?total/target:0},
-        ...labor,inputs,input_lots:inputLots,bottleneck:total>=target-C.epsilon?null:bottleneck,delivery_path:delivery?.cells,blocked:null,...(fuel?{fuel}:{})};
+        ...labor,inputs,input_lots:(lotHistory.get(id)||[]).map(x=>({...x,origins:{...x.origins}})),bottleneck:total>=target-C.epsilon?null:bottleneck,delivery_path:delivery?.cells,blocked:null,...(fuel?{fuel}:{})};
       const index=diagnostics.findIndex(d=>d.producer===id);
       if(index>=0)diagnostics[index]=diagnostic;else diagnostics.push(diagnostic);
       if(total>=target-C.epsilon)pending.delete(id);
@@ -1133,7 +1140,10 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
   for(const d of diagnostics){const p=recipeOf.get(d.producer);if(!p||!(d.realized>0))continue;
     const acq=acquisition.get(p.id);
     const fuelD=(d as any).fuel,base=fuelD?fuelD.batch:d.realized;
-    const lines=p.recipe.inputs.map(i=>{const qty=isStaged(i)?(fuelD?.consumed?.[i.good]||0):base*consumedPerBatch(i)/Math.max(C.epsilon,p.recipe.qty),a=acq?.get(i.good);
+    // B factor: the wear physically drawn over all passes (lot history), never the nominal
+    // wear of a factor that was missing — a factor with zero physical use costs zero.
+    const wornOf=(good:string)=>(lotHistory.get(p.id)||[]).reduce((t,l)=>l.kind==='factor'&&l.good===good?t+l.qty:t,0);
+    const lines=p.recipe.inputs.map(i=>{const qty=isFactor(i)?wornOf(i.good):isStaged(i)?(fuelD?.consumed?.[i.good]||0):base*consumedPerBatch(i)/Math.max(C.epsilon,p.recipe.qty),a=acq?.get(i.good);
       const imported=Math.min(qty,a?.qty||0),landedUnit=a&&a.qty>0?a.cost/a.qty:null,local=priceOf(p.city,i.good);
       const cost=imported*(landedUnit??local)+(qty-imported)*local;
       const cheaper=a?.suppliers.find(x=>x.city!==a.chosen&&landedUnit!=null&&x.landed<landedUnit-C.epsilon)||null;
@@ -1155,7 +1165,8 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
   const marginOf=(cid:string)=>marginRowsOf(cid).map(d=>(d as any).margin);
   const producerPayroll=(cid:string)=>marginOf(cid).reduce((t:number,m:any)=>t+n(m.payroll),0);
   const ruralProducerPayroll=(cid:string)=>marginRowsOf(cid).reduce((t:number,d:any)=>producerById.get(d.producer)?.ruralLabor?t+n(d.margin.payroll):t,0);
-  const producerSurplus=(cid:string)=>marginOf(cid).reduce((t:number,m:any)=>t+n(m.operating_surplus),0);
+  // SIGNED: losses of one producer offset profits of another; `n` would clamp each loss to zero.
+  const producerSurplus=(cid:string)=>marginOf(cid).reduce((t:number,m:any)=>{const s=Number(m.operating_surplus);return Number.isFinite(s)?t+s:t;},0);
   const accounts=cities.map(c=>{const own=goods.map(g=>({g,b:stock(c.id,g.key)}));
     const comp=(g:Good)=>componentsOf(c.id,g.key);
     const needs=own.filter(({g})=>basketSpec(g.basket)?.class==='critical_need'||basketSpec(g.basket)?.class==='basic_need')

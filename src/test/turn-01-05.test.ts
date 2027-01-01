@@ -7,7 +7,8 @@ import { applyPopulationLoss } from '../../supabase/functions/_shared/demographi
 import { computeSettlementGrowth, evaluateRebellion } from '../../supabase/functions/_shared/physics';
 import { computeWorkforceBreakdown, soldiersByGoodsCity, workforceLawModifiers } from '../../supabase/functions/_shared/manpower';
 import { computeCanonicalEconomy } from '../../supabase/functions/_shared/economyAdapter';
-import { resolveGoodsEconomy, produced, type City, type Good, type Snapshot } from '../../supabase/functions/_shared/goodsEconomy';
+import { resolveGoodsEconomy, produced, type City, type Good, type Producer, type Snapshot } from '../../supabase/functions/_shared/goodsEconomy';
+import { recipeByKey } from '../../supabase/functions/_shared/productionCatalog';
 import { settleWages } from '../../supabase/functions/_shared/wageSettlement';
 import { foodShortageImpact } from '../../supabase/functions/_shared/foodShortage';
 import { waterShortageImpact } from '../../supabase/functions/_shared/demandModel';
@@ -345,5 +346,89 @@ describe('TURN-01–05 household physical need vs state-first consumption',()=>{
     const totals=r.demand.reduce((n,d)=>({need:n.need+d.channels.household_need,military:n.military+d.channels.military}),{need:0,military:0});
     expect(totals.need).toBeCloseTo(8,6);expect(totals.military).toBeCloseTo(2,6);
     expect(r.cityAccounts[0].physical_need_coverage).toBeGreaterThanOrEqual(0);expect(r.cityAccounts[0].physical_need_coverage).toBeLessThanOrEqual(1);
+  });
+});
+
+// COST-01 / COST-02 / PROD-01: producer accounting over the canonical solver (no second ledger).
+const accountingGoods=(flourPrice=1):Good[]=>[good('raw_grain'),{...good('flour'),stage:'processed',finalUse:false,price:flourPrice},
+  good('metalwork_tools','tools'),good('baked_staples'),good('peat','fuel'),good('charcoal','fuel')];
+const facility=(id:string,recipe:string,jobs:number):Producer=>{const c=recipeByKey.get(recipe)!;return {id,city:'a',channel:'facility',capacity:10,jobs,
+  recipe:{key:recipe,good:c.output,qty:c.qty,inputs:c.inputs,labor:1,quality:0,minQuality:0},allocation:1,staffing:1,logistics:1,mastery:1,source:false,distinctive:false};};
+const accountingSnapshot=(producers:Producer[],opening:[string,number][],flourPrice=1):Snapshot=>({turn:2,cities:[{...city('a'),soldiers:0}],
+  goods:accountingGoods(flourPrice),producers,edges:[],fame:[],opening:opening.filter(([,qty])=>qty>0).map(([g,qty])=>({city:'a',good:g,qty,quality:1}))});
+const bal=(r:ReturnType<typeof resolveGoodsEconomy>,g:string)=>r.balances.find(b=>b.good===g)!;
+const diag=(r:ReturnType<typeof resolveGoodsEconomy>,id:string)=>r.diagnostics.find(d=>d.producer===id)! as any;
+const lotOf=(d:any,g:string)=>(d.input_lots as any[]).find(l=>l.good===g);
+const surplusSum=(r:ReturnType<typeof resolveGoodsEconomy>)=>r.diagnostics.reduce((t,d:any)=>t+(d.margin?d.margin.operating_surplus:0),0);
+function expectSoundAccounts(r:ReturnType<typeof resolveGoodsEconomy>){
+  expectConservation(r);
+  for(const b of r.balances)expect(b.stored).toBeGreaterThanOrEqual(0);
+  for(const d of r.diagnostics as any[])if(d.margin)expect(d.margin.payroll).toBeGreaterThanOrEqual(0);
+  expect(r.cityAccounts[0].producer_payroll).toBeGreaterThanOrEqual(0);
+}
+
+describe('COST-02 actual B factor wear in producer cost',()=>{
+  // [tools in stock, actual wear, flour produced, grain left] — physical columns pinned from the pre-change solver.
+  it.each([[0,0,6,83],[0.01,0.01,6.008,82.988],[5,0.25,10,77]])('tools %s: wear %s is what the margin charges',(tools,wear,flour,grainLeft)=>{
+    const r=resolveGoodsEconomy(accountingSnapshot([facility('m','mill_grain',4)],[['raw_grain',100],['metalwork_tools',tools]]));
+    const d=diag(r,'m'),line=d.margin.inputs.find((l:any)=>l.good==='metalwork_tools');
+    expect(bal(r,'metalwork_tools').consumed_as_input).toBeCloseTo(wear,9);
+    expect(line.qty).toBeCloseTo(wear,9);
+    expect(lotOf(d,'metalwork_tools')?.qty??0).toBeCloseTo(wear,9);
+    expect(d.margin.capital_wear).toBeCloseTo(wear*line.price,9);
+    if(wear===0){expect(d.margin.capital_wear).toBe(0);expect(lotOf(d,'metalwork_tools')).toBeUndefined();}
+    // The breakdown is the lines: nothing is charged beside them.
+    expect(d.margin.cost).toBeCloseTo(d.margin.inputs.reduce((t:number,l:any)=>t+l.qty*l.price,0),9);
+    // Physical production, stock and wage are untouched by the accounting change.
+    expect(d.realized).toBeCloseTo(flour,9);expect(bal(r,'flour').stored).toBeCloseTo(flour,9);
+    expect(bal(r,'raw_grain').consumed_as_input).toBeCloseTo(flour*1.5,9);expect(bal(r,'raw_grain').stored).toBeCloseTo(grainLeft,9);
+    expect(bal(r,'metalwork_tools').stored).toBeCloseTo(tools-wear,9);
+    expect(r.labor[0].wage_rate).toBeCloseTo(0.02172,9);
+    expectSoundAccounts(r);
+  });
+});
+
+describe('COST-01 signed city producer operating surplus',()=>{
+  const run=(jobs:[number,number])=>resolveGoodsEconomy(accountingSnapshot([facility('m1','mill_grain',jobs[0]),facility('m2','mill_grain',jobs[1])],
+    [['raw_grain',100],['metalwork_tools',20]],1.9));
+  it('a loss-making mill offsets a profitable one: the city result is negative and equals the producer sum',()=>{
+    const r=run([4,100]),parts=[diag(r,'m1').margin.operating_surplus,diag(r,'m2').margin.operating_surplus];
+    expect(parts[0]).toBeGreaterThan(0);expect(parts[1]).toBeLessThan(0);
+    const total=r.cityAccounts[0].producer_operating_surplus;
+    expect(total).toBeLessThan(0);expect(Math.abs(total-(parts[0]+parts[1]))).toBeLessThanOrEqual(1e-6);
+    expect(Math.abs(total-surplusSum(r))).toBeLessThanOrEqual(1e-6);
+    // Unchanged physical result and wage (pinned from the pre-change solver).
+    expect(bal(r,'flour').stored).toBeCloseTo(20,9);expect(bal(r,'raw_grain').stored).toBeCloseTo(62,9);
+    expect(bal(r,'metalwork_tools').stored).toBeCloseTo(19,9);expect(r.labor[0].wage_rate).toBeCloseTo(0.02472,9);
+    expectSoundAccounts(r);
+  });
+  it('control: all producers at a loss',()=>{
+    const r=run([100,100]);for(const id of ['m1','m2'])expect(diag(r,id).margin.operating_surplus).toBeLessThan(0);
+    const total=r.cityAccounts[0].producer_operating_surplus;
+    expect(total).toBeLessThan(0);expect(Math.abs(total-surplusSum(r))).toBeLessThanOrEqual(1e-6);expectSoundAccounts(r);
+  });
+  it('control: all producers profitable',()=>{
+    const r=run([4,4]);for(const id of ['m1','m2'])expect(diag(r,id).margin.operating_surplus).toBeGreaterThan(0);
+    const total=r.cityAccounts[0].producer_operating_surplus;
+    expect(total).toBeGreaterThan(0);expect(Math.abs(total-surplusSum(r))).toBeLessThanOrEqual(1e-6);expectSoundAccounts(r);
+  });
+});
+
+describe('PROD-01 input lot history across passes',()=>{
+  // [peat, flour consumed, bread produced] — physical columns pinned from the pre-change solver.
+  it.each([[0,9.375,7.5],[2,8.375,7.5]])('bake_staples with peat %s: flour lots equal physical flour consumption',(peat,flourUsed,bread)=>{
+    const r=resolveGoodsEconomy(accountingSnapshot([facility('b','bake_staples',4)],[['flour',100],['peat',peat]]));
+    const d=diag(r,'b'),flour=lotOf(d,'flour'),used=bal(r,'flour').consumed_as_input;
+    expect(used).toBeCloseTo(flourUsed,6);expect(d.realized).toBeCloseTo(bread,6);
+    expect(d.fuel.batch).toBeGreaterThan(d.realized); // the open hearth needed more than one pass
+    expect(flour.qty).toBeCloseTo(used,9);
+    expect(Object.values(flour.origins as Record<string,number>).reduce((t,q)=>t+q,0)).toBeCloseTo(flour.qty,9);
+    expect(flour.origins).toEqual({a:flour.qty});
+    expect((d.input_lots as any[]).filter(l=>l.good==='flour')).toHaveLength(1); // one entry per good, each draw once
+    expect(lotOf(d,'peat')?.qty??0).toBeCloseTo(bal(r,'peat').consumed_as_input,9);
+    expect(bal(r,'peat').consumed_as_input).toBeCloseTo(peat,9);
+    expect(d.margin.capital_wear).toBe(0);
+    expect(bal(r,'flour').stored).toBeCloseTo(100-flourUsed,6);
+    expectSoundAccounts(r);
   });
 });
