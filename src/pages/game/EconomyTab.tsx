@@ -99,7 +99,7 @@ const EconomyTab = ({
   const alerts: { text: string; severity: "error" | "warning" }[] = [];
   const famineCities = myCities.filter(c => c.famine_turn);
   if (famineCities.length > 0)
-    alerts.push({ text: `${famineCities.length} sídel trpí hladomorem!`, severity: "error" });
+    alerts.push({ text: `Hladomor v sídlech (${famineCities.length}) · ${famineCities.map(c => c.name).join(", ")}`, severity: "error" });
   if (currentMob > 20)
     alerts.push({ text: `Vysoká mobilizace (${currentMob}%)`, severity: "warning" });
 
@@ -217,7 +217,7 @@ const EconomyTab = ({
             <div
               key={i}
               className={`flex items-center gap-2 text-xs ${
-                a.severity === "error" ? "text-destructive" : "text-foreground"
+                a.severity === "error" ? "text-red-300" : "text-foreground"
               }`}
             >
               {a.severity === "error" ? (
@@ -330,7 +330,7 @@ const EconomyTab = ({
                   >
                     <TableCell className="text-sm px-3 font-semibold">
                       {c.name}
-                      {c.famine_turn && <Skull className="h-3 w-3 inline ml-1 text-destructive" />}
+                      {c.famine_turn && <Skull className="h-3 w-3 inline ml-1 text-red-300" />}
                       {c.is_capital && <span className="text-[9px] ml-1 text-primary">★</span>}
                     </TableCell>
                     <TableCell className="text-xs px-3">
@@ -345,7 +345,7 @@ const EconomyTab = ({
                       <span
                         className={
                           (c.city_stability || 50) < 30
-                            ? "text-destructive"
+                            ? "text-red-300"
                             : (c.city_stability || 50) < 50
                             ? "text-amber-500"
                             : ""

@@ -145,7 +145,7 @@ const HomeTab = ({
   const famineCities = myCities.filter(c => c.famine_turn);
 
   const alerts: { text: string; severity: "error" | "warning" }[] = [];
-  if (famineCities.length > 0) alerts.push({ text: `${famineCities.length} sídel trpí hladomorem!`, severity: "error" });
+  if (famineCities.length > 0) alerts.push({ text: `Hladomor v sídlech (${famineCities.length}) · ${famineCities.map(c => c.name).join(", ")}`, severity: "error" });
   if (currentMob > 20) alerts.push({ text: `Vysoká mobilizace (${currentMob}%)`, severity: "warning" });
 
   const handleRecompute = useCallback(async () => {
@@ -282,7 +282,7 @@ const HomeTab = ({
       {alerts.length > 0 && (
         <div className="game-card border-destructive/30 bg-destructive/5 p-4 space-y-2">
           {alerts.map((a, i) => (
-            <div key={i} className={`flex items-start gap-2 text-xs ${a.severity === "error" ? "text-destructive" : "text-foreground"}`}>
+            <div key={i} className={`flex items-start gap-2 text-xs ${a.severity === "error" ? "text-red-300" : "text-foreground"}`}>
               {a.severity === "error" ? <Skull className="h-3.5 w-3.5 shrink-0 mt-0.5" /> : <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />}
               <span>{a.text}</span>
             </div>
@@ -294,8 +294,8 @@ const HomeTab = ({
       {activeWars.length > 0 && (
         <div className="game-card border-destructive/50 bg-destructive/10 p-4">
           <div className="flex items-center gap-2 mb-2">
-            <Swords className="h-5 w-5 text-destructive" />
-            <span className="font-display font-bold text-destructive">Aktivní konflikty!</span>
+            <Swords className="h-5 w-5 text-red-300" />
+            <span className="font-display font-bold text-red-300">Aktivní konflikty!</span>
           </div>
           <div className="space-y-1">
             {activeWars.map((w: any) => {
@@ -304,7 +304,7 @@ const HomeTab = ({
               return (
                 <div key={w.id} className="flex items-center justify-between text-sm">
                   <span className="flex items-center gap-1.5">
-                    <Swords className="h-3.5 w-3.5 text-destructive" />
+                    <Swords className="h-3.5 w-3.5 text-red-300" />
                     <span className="font-semibold">{opponent}</span>
                     {w.status === "peace_offered" && (
                       <Badge variant="outline" className="text-[10px] ml-1">🕊️ Mírová nabídka</Badge>
@@ -392,7 +392,7 @@ const HomeTab = ({
                 <span className="text-sm font-semibold flex items-center gap-1">
                   {c.name}
                   {c.is_capital && <span className="text-[9px] text-primary">★</span>}
-                  {c.famine_turn && <Skull className="h-3 w-3 text-destructive" />}
+                  {c.famine_turn && <Skull className="h-3 w-3 text-red-300" />}
                 </span>
                 <Badge variant="secondary" className="text-[9px]">{SETTLEMENT_LABELS[c.settlement_level] || c.settlement_level}</Badge>
               </div>
@@ -431,7 +431,7 @@ const HomeTab = ({
                 <TableRow key={c.id} className="cursor-pointer hover:bg-muted/50" onClick={() => onEntityClick?.("city", c.id)}>
                   <TableCell className="text-sm px-3 font-semibold">
                     {c.name}
-                    {c.famine_turn && <Skull className="h-3.5 w-3.5 inline ml-1.5 text-destructive" />}
+                    {c.famine_turn && <Skull className="h-3.5 w-3.5 inline ml-1.5 text-red-300" />}
                     {c.is_capital && <span className="text-[9px] ml-1 text-primary">★</span>}
                   </TableCell>
                   <TableCell className="text-xs px-3">
@@ -439,7 +439,7 @@ const HomeTab = ({
                   </TableCell>
                   <TableCell className="text-sm px-3 text-right">{(c.population_total || 0).toLocaleString()}</TableCell>
                   <TableCell className="text-sm px-3 text-right">
-                    <span className={(c.city_stability || 50) < 30 ? "text-destructive" : (c.city_stability || 50) < 50 ? "text-amber-500" : ""}>
+                    <span className={(c.city_stability || 50) < 30 ? "text-red-300" : (c.city_stability || 50) < 50 ? "text-amber-500" : ""}>
                       {c.city_stability || 50}%
                     </span>
                   </TableCell>

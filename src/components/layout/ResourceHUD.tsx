@@ -226,13 +226,13 @@ const ResourceHUD = ({ sessionId, playerName, cities, currentTurn, realm: realmP
                 <div
                   className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold shrink-0 border transition-colors cursor-help ${
                     chip.warning
-                      ? "border-destructive/30 bg-destructive/10 text-destructive"
+                      ? "border-destructive/30 bg-destructive/10 text-red-300"
                       : "border-border bg-card/60 text-foreground hover:border-primary/30 hover:bg-card/80"
                   }`}
                 >
                   <span className={chip.warning ? "" : "text-primary"}>{chip.icon}</span>
                   <span className="hidden sm:inline text-muted-foreground">{chip.label}</span>
-                  <span>{chip.value}{chip.suffix && <span className={`ml-0.5 ${(chip.suffix.includes("-") || chip.suffix.includes("−")) ? "text-destructive" : "text-emerald-500"}`}>{chip.suffix}</span>}</span>
+                  <span>{chip.value}{chip.suffix && <span className={`ml-0.5 ${(chip.suffix.includes("-") || chip.suffix.includes("−")) ? "text-red-300" : "text-emerald-500"}`}>{chip.suffix}</span>}</span>
                 </div>
               </TooltipTrigger>
               {chip.derivation && (
@@ -261,7 +261,7 @@ const ResourceHUD = ({ sessionId, playerName, cities, currentTurn, realm: realmP
 
         {/* Famine indicator */}
         {famineCities.length > 0 && (
-          <div className="flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold shrink-0 border border-destructive/25 bg-destructive/8 text-destructive animate-pulse">
+          <div className="flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold shrink-0 border border-destructive/25 bg-destructive/8 text-red-300 animate-pulse">
             <Skull className="h-3 w-3" />
             <span>{famineCities.length}× hlad</span>
           </div>
@@ -344,7 +344,7 @@ const ResourceHUD = ({ sessionId, playerName, cities, currentTurn, realm: realmP
                   .slice(0, 3)
                   .map(c => (
                     <div key={c.id} className="flex justify-between text-[10px]">
-                      <span className={c.famine_turn ? "text-destructive font-semibold" : ""}>
+                      <span className={c.famine_turn ? "text-red-300 font-semibold" : ""}>
                         {c.famine_turn && "⚠ "}{c.name}
                       </span>
                       <span className="text-muted-foreground">zranitelnost {(c.vulnerability_score || 0).toFixed(0)}</span>

@@ -17,7 +17,7 @@ interface Props {
 
 const Trend = ({ val, suffix = "" }: { val: number; suffix?: string }) => {
   if (val > 0) return <span className="text-accent flex items-center gap-0.5"><TrendingUp className="h-3 w-3" />+{val}{suffix}</span>;
-  if (val < 0) return <span className="text-destructive flex items-center gap-0.5"><TrendingDown className="h-3 w-3" />{val}{suffix}</span>;
+  if (val < 0) return <span className="text-red-300 flex items-center gap-0.5"><TrendingDown className="h-3 w-3" />{val}{suffix}</span>;
   return <span className="text-muted-foreground flex items-center gap-0.5"><Minus className="h-3 w-3" />0{suffix}</span>;
 };
 
@@ -95,14 +95,14 @@ const RealmIndicators = ({ realm, cities, currentTurn }: Props) => {
         <Card className="border-destructive/50 bg-destructive/5">
           <CardContent className="p-3 space-y-1">
             <div className="flex items-center gap-2 mb-1">
-              <AlertTriangle className="h-4 w-4 text-destructive" />
-              <span className="text-sm font-display font-semibold text-destructive">Varování</span>
+              <AlertTriangle className="h-4 w-4 text-red-300" />
+              <span className="text-sm font-display font-semibold text-red-300">Varování</span>
             </div>
             {stats.famineCities.map(c => (
-              <div key={c.id} className="text-xs text-destructive">🌾 {c.name} — hladomor (deficit {c.famine_severity})</div>
+              <div key={c.id} className="text-xs text-red-300">🌾 {c.name} — hladomor{c.famine_severity != null ? ` · závažnost ${c.famine_severity}` : " · závažnost neuvedena"}</div>
             ))}
             {stats.epidemicCities.map(c => (
-              <div key={c.id} className="text-xs text-destructive">🦠 {c.name} — epidemie</div>
+              <div key={c.id} className="text-xs text-red-300">🦠 {c.name} — epidemie</div>
             ))}
             {stats.lowStabilityCities.map(c => (
               <div key={c.id} className="text-xs text-amber-500">⚠ {c.name} — nízká stabilita ({c.city_stability}%)</div>
@@ -143,7 +143,7 @@ const RealmIndicators = ({ realm, cities, currentTurn }: Props) => {
           {stats.supplyStrain > 0.6 && (
             <div className="flex justify-between text-xs">
               <span className="text-muted-foreground">📦 Zásobovací zátěž</span>
-              <span className={`font-bold ${stats.supplyStrain > 1.0 ? "text-destructive" : "text-amber-500"}`}>
+              <span className={`font-bold ${stats.supplyStrain > 1.0 ? "text-red-300" : "text-amber-500"}`}>
                 {Math.round(stats.supplyStrain * 100)}%
               </span>
             </div>
@@ -231,13 +231,13 @@ const RealmIndicators = ({ realm, cities, currentTurn }: Props) => {
           <CardContent className="p-3 pt-1 text-xs space-y-1">
             <div className="flex justify-between">
               <span className="text-muted-foreground">Ø Stabilita</span>
-              <span className={`font-bold ${stats.avgStability < 30 ? "text-destructive" : stats.avgStability < 50 ? "text-amber-500" : "text-accent"}`}>
+              <span className={`font-bold ${stats.avgStability < 30 ? "text-red-300" : stats.avgStability < 50 ? "text-amber-500" : "text-accent"}`}>
                 {stats.avgStability}%
               </span>
             </div>
             <div className="flex justify-between items-center">
               <span className="text-muted-foreground flex items-center gap-1">Ø Legitimita <InfoTip>Drift dle zásobování (demand_satisfaction), hladomoru, chrámů a dobytí. Ovlivňuje stabilitu (+/- 0.05 × odchylka od 50) a práh rebelie (pod 25 → snížen o 10).</InfoTip></span>
-              <span className={`font-bold ${stats.avgLegitimacy < 25 ? "text-destructive" : stats.avgLegitimacy < 40 ? "text-amber-500" : "text-accent"}`}>{stats.avgLegitimacy}</span>
+              <span className={`font-bold ${stats.avgLegitimacy < 25 ? "text-red-300" : stats.avgLegitimacy < 40 ? "text-amber-500" : "text-accent"}`}>{stats.avgLegitimacy}</span>
             </div>
           </CardContent>
         </Card>
