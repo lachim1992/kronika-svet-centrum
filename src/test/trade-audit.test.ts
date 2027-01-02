@@ -1,12 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { resolveGoodsEconomy, type Snapshot, type Good, type City } from '../../supabase/functions/_shared/goodsEconomy';
+import { resolveGoodsEconomy, type Snapshot, type Good, type City, type Edge } from '../../supabase/functions/_shared/goodsEconomy';
 import { computeHousingCapacity, promotedSettlementTier } from '../../supabase/functions/_shared/demographics';
 import { legacyRouteSettlement, treasuryBreakdown } from '../../supabase/functions/_shared/treasury';
 
 const good=(key:string,basket='staple_food'):Good=>({key,basket,price:1,stage:'final',storable:true,bulk:1,density:30,perishability:0,storageLoss:0,storageCost:0,substitutability:1,strategic:0,prestige:0,transshipment:0,finalUse:true});
 const city=(id:string,x=0):City=>({id,owner:'p',name:id,cell:`${x},0`,population:800,classes:{peasants:800},soldiers:500,stability:1,irrigation:0,labor:{},market:2,storage:10,admin:0,security:1,guild:0,ideology:'open_merchant',coastal:false});
 
-const edge=(id:string,from:string,to:string,capacity:number,toll=0)=>({id,from,to,capacity,cost:1,toll});
+const edge=(id:string,from:string,to:string,capacity:number,toll=0):Edge=>({id,from,to,capacity,cost:1,toll,mode:'road',risk:0,border:0});
 const ab=edge('ab','0,0','1,0',2);
 const bypass=[edge('ac','0,0','0,1',100),edge('cb','0,1','1,0',100)];
 const market=(edges:Snapshot['edges']):Snapshot=>({

@@ -915,7 +915,7 @@ Deno.serve(async (req) => {
       // must not launch 17+ overlapping process-turn writes against one Postgres instance.
       // Every entity still uses the unchanged canonical fiscal pipeline.
       const entityNames = Array.from(allEconEntities);
-      const settled: PromiseSettledResult<{ ok: boolean; name: string; error?: string }>[] = [];
+      const settled: PromiseSettledResult<{ ok: boolean; name: string; error?: string | null }>[] = [];
       const FISCAL_BATCH = 4;
       for (let offset = 0; offset < entityNames.length; offset += FISCAL_BATCH) {
         const batch = await Promise.allSettled(
