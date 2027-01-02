@@ -20,6 +20,7 @@ import {
 import { legacyFoodTradeProblem } from "@/lib/legacyFood";
 
 interface Props {
+  initialTargetId?: string | null;
   sessionId: string;
   currentPlayerName: string;
   currentTurn: number;
@@ -29,7 +30,7 @@ interface Props {
   onRefetch?: () => void;
 }
 
-const TradePanel = ({ sessionId, currentPlayerName, currentTurn, myCities, allCities, realm, onRefetch }: Props) => {
+const TradePanel = ({ sessionId, currentPlayerName, currentTurn, myCities, allCities, realm, onRefetch, initialTargetId }: Props) => {
   const [routes, setRoutes] = useState<any[]>([]);
   const [offers, setOffers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -39,6 +40,13 @@ const TradePanel = ({ sessionId, currentPlayerName, currentTurn, myCities, allCi
   // New offer form state
   const [fromCityId, setFromCityId] = useState("");
   const [toCityId, setToCityId] = useState("");
+  const targetId = allCities.find(c => c.id === initialTargetId && c.owner_player !== currentPlayerName)?.id;
+  useEffect(() => {
+    if (targetId) {
+      setToCityId(targetId);
+      setShowNewOffer(true);
+    }
+  }, [targetId]);
   const [offerRes, setOfferRes] = useState<string>("production");
   const [offerAmt, setOfferAmt] = useState(5);
   const [requestRes, setRequestRes] = useState<string>("wealth");

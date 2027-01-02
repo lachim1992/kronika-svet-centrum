@@ -27,7 +27,6 @@ import {
   TableCell,
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { SETTLEMENT_LABELS } from "@/lib/economyConstants";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -65,7 +64,7 @@ interface Props {
 type CitySortKey = "name" | "population" | "settlement" | "vulnerability" | "balance";
 
 const tabTrigger =
-  "text-xs font-display rounded-lg data-[state=active]:bg-card data-[state=active]:shadow-sm whitespace-nowrap px-3";
+  "text-xs font-display rounded-lg data-[state=active]:bg-card data-[state=active]:shadow-sm whitespace-nowrap flex-1 min-h-8 px-2";
 
 const EconomyTab = ({
   sessionId,
@@ -237,8 +236,7 @@ const EconomyTab = ({
 
       {/* ═══ TABBED CONTENT — 4 root tabs ═══ */}
       <Tabs defaultValue="production" className="space-y-4">
-        <ScrollArea className="w-full">
-          <TabsList className="inline-flex w-auto min-w-full h-10 bg-muted/30 rounded-xl p-1 gap-1">
+        <TabsList aria-label="Ekonomika" className="flex w-full flex-wrap h-auto bg-muted/30 rounded-xl p-1 gap-1">
             <TabsTrigger value="production" className={tabTrigger}>
               🌾 Produkce
             </TabsTrigger>
@@ -256,9 +254,7 @@ const EconomyTab = ({
                 🧪 Debug
               </TabsTrigger>
             )}
-          </TabsList>
-          <ScrollBar orientation="horizontal" />
-        </ScrollArea>
+        </TabsList>
 
         {/* ═══ PRODUCTION TAB ═══ */}
         <TabsContent value="production" className="space-y-5 animate-fade-in">

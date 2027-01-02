@@ -1,5 +1,6 @@
-import { useEffect } from "react";
-import { BarChart3, BookOpen, Brain, Crown, FlaskConical, Globe, Home, Map, Newspaper, Shield, Swords, Timer, Trophy, Wrench, Zap, BookMarked } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { LayoutGrid, BarChart3, BookOpen, Brain, Crown, FlaskConical, Globe, Home, Map, Newspaper, Shield, Swords, Timer, Trophy, Wrench, Zap, BookMarked } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { useSandboxMode } from "@/hooks/useSandboxMode";
@@ -15,7 +16,7 @@ interface Props {
 const baseItems: Array<{ id: TabId; label: string; icon: React.ElementType }> = [
   { id: "worldmap", label: "Mapa", icon: Map },
   { id: "home", label: "Říše", icon: Home },
-  { id: "realm", label: "Diplomacie", icon: Shield },
+  { id: "realm", label: "Správa říše", icon: Shield },
   { id: "army", label: "Armády", icon: Swords },
   { id: "economy", label: "Ekonomika", icon: BarChart3 },
   { id: "atlas", label: "Atlas", icon: BookMarked },
@@ -30,6 +31,18 @@ const baseItems: Array<{ id: TabId; label: string; icon: React.ElementType }> = 
 
 export default function MapTopNav({ activeTab, onTabChange, showDevTab, showPersistentTab }: Props) {
   const { sandbox, toggleSandbox, setSandbox } = useSandboxMode();
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const row = strip.current;
+    const selected = row?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!row || !selected) return;
+    const bounds = row.getBoundingClientRect();
+    const item = selected.getBoundingClientRect();
+    if (item.left < bounds.left || item.right > bounds.right) {
+      row.scrollLeft += item.left - bounds.left + (item.width - bounds.width) / 2;
+    }
+  }, [activeTab, showDevTab, showPersistentTab]);
+
   const items = [
     ...baseItems,
     ...(showPersistentTab ? [{ id: "persistent" as TabId, label: "Persistent", icon: Timer }] : []),
@@ -42,7 +55,25 @@ export default function MapTopNav({ activeTab, onTabChange, showDevTab, showPers
 
   return (
     <nav className="map-command-nav" aria-label="Herní moduly">
-      <div className="flex h-9 items-center gap-1 overflow-x-auto px-2 scrollbar-hide md:px-3">
+      <div className="flex h-10 items-center gap-1 px-1 md:px-3">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="ghost" size="sm" aria-label="Všechny herní moduly"
+              className="h-8 shrink-0 gap-1 px-2 text-xs text-primary">
+              <LayoutGrid className="h-4 w-4" /><span className="hidden sm:inline">Menu</span>
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="z-[100] max-h-[65dvh] w-52 overflow-y-auto">
+            {items.map(({ id, label, icon: Icon }) => (
+              <DropdownMenuItem key={id} onSelect={() => onTabChange(id)}
+                aria-current={activeTab === id ? "page" : undefined}
+                className={cn("gap-2 py-2", activeTab === id && "bg-primary/15 text-primary")}>
+                <Icon className="h-4 w-4" />{label}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <div ref={strip} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-hide">
         {items.map(({ id, label, icon: Icon }) => {
           const active = activeTab === id;
           return (
@@ -55,23 +86,25 @@ export default function MapTopNav({ activeTab, onTabChange, showDevTab, showPers
               aria-pressed={active}
               title={active && id !== "worldmap" ? `Zavřít ${label}` : `Otevřít ${label}`}
               className={cn(
-                "group relative h-7 shrink-0 gap-1.5 rounded-md border px-2 text-[10px] font-medium tracking-normal transition-all",
+                "group relative h-8 shrink-0 gap-1.5 rounded-md border px-2 text-xs font-medium tracking-normal transition-all",
                 active
                   ? "border-primary/55 bg-primary/15 text-primary shadow-[inset_0_-2px_0_hsl(var(--primary))]"
                   : "border-transparent text-muted-foreground hover:border-border hover:bg-muted/60 hover:text-foreground",
               )}
             >
               <Icon className="h-3.5 w-3.5" strokeWidth={active ? 2.2 : 1.5} />
-              <span className="hidden lg:inline">{label}</span>
+              <span>{label}</span>
             </Button>
           );
         })}
+        </div>
         {showDevTab && <div className="ml-auto flex shrink-0 items-center pl-2">
           <Button
             type="button"
             variant="ghost"
             size="sm"
             onClick={toggleSandbox}
+            aria-label="Testovací režim"
             aria-pressed={sandbox}
             title={sandbox
               ? "Testovací režim je zapnutý: stavby a úpravy nic nestojí a dokončí se hned"

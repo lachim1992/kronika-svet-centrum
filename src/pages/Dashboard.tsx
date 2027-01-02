@@ -78,6 +78,10 @@ const Dashboard = ({ editorInitiallyOpen = false }: { editorInitiallyOpen?: bool
   const [chronicle0, setChronicle0] = useState<{ text: string; title: string; sidebar: any } | null>(null);
   const [showChronicle0, setShowChronicle0] = useState(false);
   const [showVictory, setShowVictory] = useState(false);
+  const [realmLink, setRealmLink] = useState<{ section: "trade" | "diplomacy"; cityId: string | null } | null>(null);
+  useEffect(() => {
+    if (activeTab !== "realm") setRealmLink(null);
+  }, [activeTab]);
   const [cityActionsTarget, setCityActionsTarget] = useState<string | null>(null);
   const [mapDetailOpen, setMapDetailOpen] = useState(false);
   // Admin editor runs on the game map itself, so the camera and the selected world stay put.
@@ -536,7 +540,7 @@ const Dashboard = ({ editorInitiallyOpen = false }: { editorInitiallyOpen?: bool
       <div className={activeTab === "worldmap" || mapDetailOpen ? "hidden" : "map-workspace-panel"}>
       {activeTab === "home" && <HomeTab {...sharedProps} onFoundCity={() => setShowFoundDialog(true)} onTabChange={(tab) => setActiveTab(tab as TabId)} />}
       {activeTab === "world" && <WorldTab {...sharedProps} worldEntityTarget={worldEntityTarget} onClearWorldEntityTarget={() => setWorldEntityTarget(null)} />}
-      {activeTab === "realm" && <RealmTab {...sharedProps} />}
+      {activeTab === "realm" && <RealmTab {...sharedProps} entry={realmLink} />}
       {activeTab === "army" && (
         <ArmyTab
           sessionId={session.id}
@@ -638,9 +642,15 @@ const Dashboard = ({ editorInitiallyOpen = false }: { editorInitiallyOpen?: bool
         knownCoords={new Set()}
         onClose={() => setCityActionsTarget(null)}
         onOpenWiki={handleOpenWikiFromPopover}
-        onOpenTrade={() => setActiveTab("realm")}
-        onOpenDiplomacy={() => setActiveTab("realm")}
-        onOpenArmy={() => setActiveTab("army")}
+        onOpenTrade={() => {
+          setRealmLink({ section: "trade", cityId: cityActionsTarget });
+          handleTabChange("realm");
+        }}
+        onOpenDiplomacy={() => {
+          setRealmLink({ section: "diplomacy", cityId: cityActionsTarget });
+          handleTabChange("realm");
+        }}
+        onOpenArmy={() => handleTabChange("army")}
       />
       </ErrorBoundary>
     </AppShell>

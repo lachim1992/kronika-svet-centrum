@@ -434,7 +434,7 @@ const ArmyTab = ({ sessionId, currentPlayerName, currentTurn, myRole, cities, re
       <ManagementCockpit sessionId={sessionId} playerName={currentPlayerName} currentTurn={currentTurn} mode="army"/>
       <EconomyScenarioPreview sessionId={sessionId} playerName={currentPlayerName} currentTurn={currentTurn}/>
       <Tabs defaultValue="forces" className="w-full">
-        <TabsList className="w-full justify-start bg-card border border-border h-auto p-1 gap-1">
+        <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4 bg-card border border-border h-auto p-1 gap-1" aria-label="Správa armády">
           <TabsTrigger value="forces" className="font-display text-xs gap-1">
             <Swords className="h-3 w-3" />Síly
           </TabsTrigger>

@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import TradePanel from "@/components/TradePanel";
 import CivilizationDNA from "@/components/CivilizationDNA";
 import EntityTraitsPanel from "@/components/EntityTraitsPanel";
 import DiplomacyPanel from "@/components/DiplomacyPanel";
@@ -9,9 +11,10 @@ import RealmDashboard from "@/components/RealmDashboard";
 import TradeFlowExplorer from "@/components/economy/TradeFlowExplorer";
 import RealmPopulationAnalytics from "@/components/realm/RealmPopulationAnalytics";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Shield, Swords, Feather, Megaphone, Target, Sparkles, Clock, Crown, Users } from "lucide-react";
+import { ArrowLeftRight, Shield, Swords, Feather, Megaphone, Target, Sparkles, Clock, Crown, Users } from "lucide-react";
 
 interface Props {
+  entry?: { section: "trade" | "diplomacy"; cityId: string | null } | null;
   sessionId: string;
   session: any;
   events: any[];
@@ -41,8 +44,12 @@ const RealmTab = ({
   sessionId, session, events, memories, players, cities, wonders, armies, militaryStacks,
   resources, trades, entityTraits, civilizations, declarations, worldCrises,
   secretObjectives, cityStates, chronicles, realm, currentPlayerName, currentTurn,
-  myRole, onRefetch,
+  myRole, onRefetch, entry,
 }: Props) => {
+  const [section, setSection] = useState<string>(entry?.section ?? "overview");
+  useEffect(() => {
+    if (entry) setSection(entry.section);
+  }, [entry]);
   return (
     <div className="space-y-4 pb-20">
       <div className="flex items-center gap-2 py-1">
@@ -50,8 +57,8 @@ const RealmTab = ({
         <h2 className="text-lg font-display font-bold">Správa říše</h2>
       </div>
 
-      <Tabs defaultValue="overview" className="w-full">
-        <TabsList className="w-full justify-start bg-card border border-border h-auto p-1 gap-1 flex-wrap">
+      <Tabs value={section} onValueChange={setSection} className="w-full">
+        <TabsList aria-label="Správa říše" className="w-full justify-start bg-card border border-border h-auto p-1 gap-1 flex-wrap">
           <TabsTrigger value="overview" className="font-display text-xs gap-1">
             <Crown className="h-3 w-3" />Přehled
           </TabsTrigger>
@@ -63,6 +70,9 @@ const RealmTab = ({
           </TabsTrigger>
           <TabsTrigger value="diplomacy" className="font-display text-xs gap-1">
             <Feather className="h-3 w-3" />Diplomacie
+          </TabsTrigger>
+          <TabsTrigger value="trade" className="font-display text-xs gap-1">
+            <ArrowLeftRight className="h-3 w-3" />Dohody
           </TabsTrigger>
           <TabsTrigger value="war" className="font-display text-xs gap-1">
             <Swords className="h-3 w-3" />Válka
@@ -94,6 +104,15 @@ const RealmTab = ({
           <TurnProgressionPanel
             sessionId={sessionId} currentTurn={currentTurn} players={players}
             currentPlayerName={currentPlayerName} myRole={myRole} gameMode={session?.game_mode} onRefetch={onRefetch}
+          />
+        </TabsContent>
+
+        <TabsContent value="trade" className="mt-3">
+          <TradePanel
+            sessionId={sessionId} currentPlayerName={currentPlayerName} currentTurn={currentTurn}
+            myCities={cities.filter(c => c.owner_player === currentPlayerName)}
+            allCities={cities} realm={realm} onRefetch={onRefetch}
+            initialTargetId={entry?.section === "trade" ? entry.cityId : null}
           />
         </TabsContent>
 
