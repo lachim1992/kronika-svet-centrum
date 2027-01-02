@@ -1,5 +1,5 @@
 -- Reserve at most two attempts per closed turn, even across concurrent workers.
-create table public.neutral_investment_slots (
+create table if not exists public.neutral_investment_slots (
   session_id uuid not null references public.game_sessions(id) on delete cascade,
   closed_turn integer not null check (closed_turn > 0),
   slot smallint not null check (slot in (1,2)),

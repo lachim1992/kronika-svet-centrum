@@ -5,6 +5,8 @@ import {allocateNeutralInvestmentSlots} from '../../supabase/functions/_shared/n
 
 it('keeps the army food requirement independent of stack count',()=>{
   const cities=[{population_total:800,population_peasants:800}];
+  const small=computeMilitaryLedgerPatch(cities,[{soldiers:81,is_active:true}],computeWorkforceBreakdown(cities,0.1,0,0,81));
+  expect(small.military_food_upkeep).toBeCloseTo(0.324,8);
   for(const count of [1,5,10]){
     const stacks=Array.from({length:count},()=>({soldiers:500/count,is_active:true}));
     const w=computeWorkforceBreakdown(cities,0.1,0,0,500);

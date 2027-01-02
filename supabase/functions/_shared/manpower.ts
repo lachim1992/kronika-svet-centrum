@@ -64,8 +64,8 @@ export function computeMilitaryLedgerPatch(cities:any[],stacks:any[],breakdown:R
   const mobilized=actualSoldiers(stacks);
   const overMobilized=totalPopulation>0&&mobilized>Math.floor(totalPopulation*0.10);
   const upkeepMult=overMobilized?1.5:1;
-  // Integer provision requirement. The goods ledger alone consumes fractional rations.
-  const foodUpkeep=Math.ceil(mobilized*DEMAND.militaryPerSoldier);
+  // Provision requirement. The goods ledger alone consumes fractional rations.
+  const foodUpkeep=mobilized*DEMAND.militaryPerSoldier;
   let goldUpkeep=0;
   for(const stack of stacks){
     const men=actualSoldiers([stack]);
