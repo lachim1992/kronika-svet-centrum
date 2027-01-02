@@ -1,5 +1,10 @@
 # Economy implementation progress
 
+## 2027-01-02 — client session renewal before turn retry
+- Changed `src/lib/invokeCommitTurn.ts`, `src/hooks/useNextTurn.ts`, `src/pages/game/DevTab.tsx`, `src/components/RealmDashboard.tsx`, both dev turn runners, and focused auth/conflict tests. All five client entrypoints explicitly send the current session; only a pre-processing 401 permits one refresh and one identical retry. Missing/rejected sessions produce a Czech sign-in instruction. No fiscal, goods, server authentication or turn-resolution rules changed.
+- Verification: focused auth/conflict/stage tests and automatic build checks; signed-in browser confirmed one identical retry after 401 and the Czech sign-in instruction after a second rejection, with all turn/refresh requests intercepted. A fresh signed-in browser session passed getUser and getClaims without executing a turn. The original token's invalidation cause is not established; no deployed function, production data, turn or publication action occurred.
+- Remaining boundary: actual live turn completion is deliberately unverified. Next precise check: the authorized player retries the existing interrupted turn through the regular control after session renewal, not a new turn or manual guard change.
+
 ## 2026-11-21 — additive financial sectors, stage 1
 
 - Baseline HEAD was `b933ed60`, clean working tree. Read-only schema/function audit covered realm treasury, capital stock, seats, financial tables (none existed), fiscal SQL, reserve helpers and code write references. `gold_reserve` remains the sole STATE balance; `total_wealth` is fiscal income. `city_capital_stock` remains productive capital. Contrary to the brief's blanket private-persistence assumption, `computed_modifiers.wage_settlement` already carries `producer_cash_closing`; this remains separate, untouched and is NOT copied into accounts. Existing initialization, command, sport bid/announcement, occupation loot, collapse and turn writes were left unchanged; this slice is not a certification or refactor of every historical writer.

@@ -1,5 +1,11 @@
 # Map-first square-grid roadmap
 
+## Přihlášení při dokončení tahu (2027-01-02)
+- [x] Všech pět klientských cest commit-turn předává aktuální přihlášení explicitně. Pouze odmítnutí 401 před spuštěním tahu obnoví přihlášení a zopakuje stejný požadavek jednou; 403/409, síťová chyba, timeout a serverové chyby se neopakují.
+- [x] Bez přihlášení nebo po neúspěšné obnově se zobrazí česká výzva k opětovnému přihlášení. Serverové ověřování ani pravidla hry nebyly změněny.
+- [x] Cílené testy obnovy, konfliktu a předání mezi workery; prohlížeč ověřil jediné opakování po 401 i českou výzvu po druhém odmítnutí. Všechny požadavky na tah a obnovu přihlášení byly zachyceny, žádný živý tah, obnova JV72O7, nasazení ani publikace.
+- Živé dokončení tahu se záměrně neověřuje: provést jej musí běžný oprávněný hráč. Historický důvod zneplatnění původního přihlášení není doložen.
+
 ## Mobilní bitva — mapa musí zůstat ovladatelná (2026-12-27)
 - [x] Nabídka aktivní bitvy zabírá nejvýše 45 % mapy a lze ji sbalit do malé lišty. Výběr oddílu, pohybového/útočného režimu nebo bojiště ji automaticky sbalí; komponenta zůstává připojená, takže nezmizí bojiště ani výběr. Záhlaví je dostupné i po posouvání.
 - [x] Stejná nabídka pokrývá obléhání a přesun: výběr obléhacího oddílu/přesunu uvolní mapu. V mobilní aktivní bitvě/obléhání nepředcházejí rozkazům obecné statistiky armády. Mapové lišty a globální rychlá tlačítka nekryjí otevřený mobilní detail; desktop zachovává svou nabídku.

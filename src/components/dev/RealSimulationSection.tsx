@@ -1,5 +1,6 @@
 import { useState, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { invokeCommitTurn } from "@/lib/invokeCommitTurn";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -77,7 +78,7 @@ const RealSimulationSection = ({ sessionId, currentPlayerName, onRefetch }: Prop
 
         try {
           // Call commit-turn — this runs the FULL engine pipeline
-          const { data, error } = await supabase.functions.invoke("commit-turn", {
+          const { data, error } = await invokeCommitTurn({
             body: {
               sessionId,
               playerName: currentPlayerName,

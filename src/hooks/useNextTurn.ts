@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { getCommitTurnConflict, getCommitTurnIssues } from "@/lib/commitTurnResult";
-import { supabase } from "@/integrations/supabase/client";
+import { invokeCommitTurn } from "@/lib/invokeCommitTurn";
 import { toast } from "sonner";
 import { saveCommitTurnReport } from "@/components/realm/TurnExecutionReport";
 
@@ -37,7 +37,7 @@ export function useNextTurn({ sessionId, currentTurn, playerName, gameMode, reso
       const controller = new AbortController();
       timeout = setTimeout(() => controller.abort(), 120_000); // 2 min timeout
 
-      const { data, error } = await supabase.functions.invoke("commit-turn", {
+      const { data, error } = await invokeCommitTurn({
         body: { sessionId, playerName, expectedTurn: currentTurn },
         signal: controller.signal,
       });
@@ -144,8 +144,8 @@ export function useNextTurn({ sessionId, currentTurn, playerName, gameMode, reso
         toast.success(`Kolo ${currentTurn} uzavřeno. Pokračujeme rokem ${result.newTurn ?? currentTurn + 1}.`);
       }
     } catch (e) {
-      console.error("commit-turn unexpected error:", e);
-      toast.error("Neočekávaná chyba při uzavírání kola.");
+      const message = e instanceof Error ? e.message : "Neočekávaná chyba při uzavírání kola.";
+      toast.error(message);
     } finally {
       clearTimeout(timeout);
       inFlight.current = false;

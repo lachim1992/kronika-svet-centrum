@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Loader2, Play, CheckCircle2, XCircle, AlertTriangle } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { invokeCommitTurn } from "@/lib/invokeCommitTurn";
 import { adaptRealmResourceToRows, adaptMilitaryStacks } from "@/lib/empireOverviewAdapter";
 
 interface Props {
@@ -83,7 +84,7 @@ const BetaSmokeHarness = ({ sessionId, currentPlayerName }: Props) => {
     // 1. commit-turn
     let commitOk = false;
     try {
-      const { data, error } = await supabase.functions.invoke("commit-turn", {
+      const { data, error } = await invokeCommitTurn({
         body: { sessionId, playerName: currentPlayerName, skipNarrative: true },
       });
       if (error) throw new Error(error.message || "commit-turn failed");

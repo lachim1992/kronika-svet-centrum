@@ -3,12 +3,42 @@ import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
-vi.mock("@/integrations/supabase/client", () => ({ supabase: { functions: { invoke } } }));
+vi.mock("@/integrations/supabase/client", () => ({ supabase: {
+  functions: { invoke },
+  auth: { getSession: vi.fn(async () => ({ data: { session: { access_token: "test-session" } }, error: null })) },
+} }));
 vi.mock("sonner", () => ({ toast: { warning: vi.fn(), info: vi.fn(), error: vi.fn(), success: vi.fn() } }));
 vi.mock("@/components/realm/TurnExecutionReport", () => ({ saveCommitTurnReport: vi.fn() }));
 import { useNextTurn } from "@/hooks/useNextTurn";
+import { supabase } from "@/integrations/supabase/client";
+import { toast } from "sonner";
+import { TURN_SIGN_IN_REQUIRED } from "@/lib/invokeCommitTurn";
 
 describe("blocked turn handling", () => {
+  it("shows the sign-in instruction and releases controls without sending a turn", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    invoke.mockClear();
+    vi.mocked(supabase.auth.getSession).mockResolvedValueOnce({ data: { session: null }, error: null });
+    let hook: ReturnType<typeof useNextTurn> | undefined;
+    const onComplete = vi.fn();
+    function Probe() {
+      hook = useNextTurn({ sessionId: "s", currentTurn: 5, playerName: "p", resolvingTurn: 6, onComplete });
+      return null;
+    }
+    const root = createRoot(document.createElement("div"));
+    try {
+      await act(async () => root.render(<Probe />));
+      await act(async () => { await hook?.resumeTurn(); });
+      expect(toast.error).toHaveBeenCalledWith(TURN_SIGN_IN_REQUIRED);
+      expect(invoke).not.toHaveBeenCalled();
+      expect(hook?.processing).toBe(false);
+      expect(hook?.canResume).toBe(true);
+      expect(onComplete).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
   it("does not call commit-turn for an already resolving session", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     invoke.mockClear();

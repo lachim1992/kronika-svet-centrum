@@ -4,6 +4,7 @@ import BetaSmokeHarness from "@/components/dev/BetaSmokeHarness";
 import { Wrench, SkipForward, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
+import { invokeCommitTurn } from "@/lib/invokeCommitTurn";
 import { toast } from "sonner";
 import { getCommitTurnConflict, getCommitTurnIssues } from "@/lib/commitTurnResult";
 
@@ -33,7 +34,7 @@ const DevTab = ({
     if (advancing || turnProblem) return;
     setAdvancing(true);
     try {
-      const { data, error } = await supabase.functions.invoke("commit-turn", {
+      const { data, error } = await invokeCommitTurn({
         body: { sessionId, playerName: currentPlayerName, skipNarrative: true, expectedTurn: currentTurn },
       });
 

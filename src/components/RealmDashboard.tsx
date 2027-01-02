@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { supabase } from "@/integrations/supabase/client";
+import { invokeCommitTurn } from "@/lib/invokeCommitTurn";
 import { migrateLegacyMilitary } from "@/lib/turnEngine";
 import { Button } from "@/components/ui/button";
 import { Loader2, Play, Crown, Code } from "lucide-react";
@@ -33,7 +33,7 @@ const RealmDashboard = ({ sessionId, currentPlayerName, currentTurn, myRole, cit
   const handleProcessTurn = async () => {
     setProcessing(true);
     try {
-      const { data, error } = await supabase.functions.invoke("commit-turn", {
+      const { data, error } = await invokeCommitTurn({
         body: { sessionId, playerName: currentPlayerName },
       });
       if (error) throw error;
