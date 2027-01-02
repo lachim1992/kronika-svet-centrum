@@ -1,3 +1,4 @@
+import { useState, useEffect } from "react";
 import ChronicleFeed from "@/components/ChronicleFeed";
 import PlayerChroniclePanel from "@/components/PlayerChroniclePanel";
 import WorldHistoryPanel from "@/components/WorldHistoryPanel";
@@ -10,6 +11,7 @@ import { BookOpen, BookMarked, List, MessageCircle, Settings2, Trophy } from "lu
 import type { EntityIndex } from "@/hooks/useEntityIndex";
 
 interface Props {
+  entry?: { section: "mychronicle" | "worldchronicle" } | null;
   sessionId: string;
   session: any;
   events: any[];
@@ -32,8 +34,12 @@ interface Props {
 const ChroniclesTab = ({
   sessionId, session, events, memories, chronicles, responses, players, cities,
   entityTraits, civilizations, currentPlayerName, currentTurn, myRole,
-  entityIndex, onRefetch, onEventClick, onEntityClick,
+  entry, entityIndex, onRefetch, onEventClick, onEntityClick,
 }: Props) => {
+  const [section, setSection] = useState<string>(entry?.section ?? "worldchronicle");
+  useEffect(() => {
+    if (entry) setSection(entry.section);
+  }, [entry]);
   return (
     <div className="space-y-4 pb-20">
       <div className="flex items-center gap-2 py-1">
@@ -48,10 +54,10 @@ const ChroniclesTab = ({
         currentTurn={currentTurn}
       />
 
-      <Tabs defaultValue="events" className="w-full">
+      <Tabs value={section} onValueChange={setSection} className="w-full">
         <TabsList className="w-full justify-start bg-card border border-border h-auto p-1 gap-1 flex-wrap">
           <TabsTrigger value="events" className="font-display text-xs gap-1">
-            <List className="h-3 w-3" />Události
+            <List className="h-3 w-3" />Přehled událostí
           </TabsTrigger>
           <TabsTrigger value="worldchronicle" className="font-display text-xs gap-1">
             <BookOpen className="h-3 w-3" />Kronika světa
@@ -63,7 +69,7 @@ const ChroniclesTab = ({
             <BookMarked className="h-3 w-3" />Dějiny
           </TabsTrigger>
           <TabsTrigger value="septanda" className="font-display text-xs gap-1">
-            <MessageCircle className="h-3 w-3" />Šeptanda
+            <MessageCircle className="h-3 w-3" />Světová šeptanda
           </TabsTrigger>
           <TabsTrigger value="narrative-config" className="font-display text-xs gap-1">
             <Settings2 className="h-3 w-3" />Nastavení

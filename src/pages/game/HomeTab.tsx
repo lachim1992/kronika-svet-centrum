@@ -27,7 +27,6 @@ import { toast } from "sonner";
 
 import { useDevMode } from "@/hooks/useDevMode";
 import ExplainDrawer from "@/components/dev/ExplainDrawer";
-import RealmLawsDecrees from "@/components/realm/RealmLawsDecrees";
 // ensureRealmResources removed — realm now flows from Dashboard prop (canonical source)
 import {
   SETTLEMENT_LABELS as ECON_SETTLEMENT_LABELS,
@@ -97,7 +96,7 @@ const HomeTab = ({
     const [realmRes, stacksRes, provRes] = await Promise.all([
       supabase.from("realm_resources").select("*")
         .eq("session_id", sessionId).eq("player_name", currentPlayerName).maybeSingle(),
-      supabase.from("military_stacks").select("power")
+      supabase.from("military_stacks").select("power, player_name, is_active")
         .eq("session_id", sessionId).eq("player_name", currentPlayerName).eq("is_active", true),
       supabase.from("provinces").select("id, name, owner_player")
         .eq("session_id", sessionId).eq("owner_player", currentPlayerName),
@@ -364,8 +363,6 @@ const HomeTab = ({
         )}
       </div>
 
-      {/* Laws & Decrees */}
-      <RealmLawsDecrees sessionId={sessionId} currentPlayerName={currentPlayerName} currentTurn={currentTurn} />
 
       {/* Onboarding Checklist */}
       <OnboardingChecklist
@@ -374,7 +371,7 @@ const HomeTab = ({
         currentTurn={currentTurn}
         cities={myCities}
         armies={stacks}
-        onTabChange={() => {}}
+        onTabChange={tab => tab === "home" ? onFoundCity?.() : onTabChange?.(tab)}
         onDismiss={() => {}}
       />
 

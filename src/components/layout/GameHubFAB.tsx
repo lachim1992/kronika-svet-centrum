@@ -1,7 +1,7 @@
 import { useState, useMemo } from "react";
 import {
   Plus, Castle, Swords, ScrollText, MessageSquareWarning,
-  Sparkles, Compass, Shield, LayoutDashboard, AlertCircle,
+  Sparkles, Shield, LayoutDashboard, AlertCircle,
   Clock, ChevronRight, Wrench, FileText, Image, MessageCircle,
   Crown, MapPin, Coins
 } from "lucide-react";
@@ -52,12 +52,10 @@ interface ActionItem {
 const CORE_ACTIONS: ActionItem[] = [
   { id: "found_city", label: "Založit osadu", desc: "Nové osídlení ve vašem území", icon: Castle },
   { id: "create_event", label: "Vytvořit událost", desc: "Bitva, smlouva, dekret, festival…", icon: Swords },
-  { id: "write_chronicle", label: "Zapsat kroniku", desc: "Záznam do dějin vaší říše", icon: ScrollText },
-  { id: "add_rumor", label: "Šířit zvěst", desc: "Pošeptejte zprávu do světa", icon: MessageSquareWarning },
-  { id: "ai_generate", label: "AI generování", desc: "Nechat AI rozšířit příběh", icon: Sparkles },
-  { id: "send_expedition", label: "Vyslat výpravu", desc: "Prozkoumat nový region", icon: Compass },
-  { id: "manage_armies", label: "Správa armád", desc: "Legie, verbování, přesuny", icon: Shield },
-  { id: "open_realm", label: "Přehled říše", desc: "Dashboard vaší civilizace", icon: LayoutDashboard },
+  { id: "write_chronicle", label: "Moje kronika", desc: "Číst nebo sepsat kapitolu říše", icon: ScrollText },
+  { id: "view_rumors", label: "Městské zvěsti", desc: "Zprávy z jednotlivých měst", icon: MessageSquareWarning },
+  { id: "manage_armies", label: "Správa armád", desc: "Jednotky, generálové a nábor", icon: Shield },
+  { id: "open_realm", label: "Přehled říše", desc: "Města a stav říše", icon: LayoutDashboard },
 ];
 
 const CITY_CONTEXT_ACTIONS: ActionItem[] = [
@@ -70,9 +68,7 @@ const EVENT_CONTEXT_ACTIONS: ActionItem[] = [
   { id: "add_aftermath_rumor", label: "Zvěst po události", desc: "Co se říká po bitvě…", icon: MessageSquareWarning },
 ];
 
-const WORLD_CONTEXT_ACTIONS: ActionItem[] = [
-  { id: "launch_expedition", label: "Výprava do neznáma", desc: "Prozkoumat oblast na mapě", icon: Compass },
-];
+
 
 /* ─── Component ─── */
 
@@ -156,9 +152,6 @@ const GameHubFAB = ({
   } else if (contextEntity?.type === "event") {
     contextActions = EVENT_CONTEXT_ACTIONS;
     contextLabel = `📜 ${contextEntity.name || "Událost"}`;
-  } else if (activeTab === "world") {
-    contextActions = WORLD_CONTEXT_ACTIONS;
-    contextLabel = "🌍 Svět";
   }
 
   // ── Stats for header ──

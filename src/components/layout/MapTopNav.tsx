@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuLabel, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { LayoutGrid, BarChart3, BookOpen, Brain, Crown, FlaskConical, Globe, Home, Map, Newspaper, Shield, Swords, Timer, Trophy, Wrench, Zap, BookMarked } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -15,19 +15,22 @@ interface Props {
 
 const baseItems: Array<{ id: TabId; label: string; icon: React.ElementType }> = [
   { id: "worldmap", label: "Mapa", icon: Map },
-  { id: "home", label: "Říše", icon: Home },
+  { id: "home", label: "Přehled", icon: Home },
   { id: "realm", label: "Správa říše", icon: Shield },
-  { id: "army", label: "Armády", icon: Swords },
+  { id: "army", label: "Armáda", icon: Swords },
   { id: "economy", label: "Ekonomika", icon: BarChart3 },
-  { id: "atlas", label: "Atlas", icon: BookMarked },
   { id: "world", label: "Svět", icon: Globe },
   { id: "council", label: "Rada", icon: Crown },
+  { id: "atlas", label: "Atlas", icon: BookMarked },
   { id: "chronicles", label: "Kroniky", icon: BookOpen },
-  { id: "feed", label: "Šepoty", icon: Newspaper },
+  { id: "feed", label: "Události a tvorba", icon: Newspaper },
   { id: "wiki", label: "ChroWiki", icon: BookOpen },
-  { id: "games", label: "Hry", icon: Trophy },
-  { id: "engine", label: "Engine", icon: Zap },
+  { id: "games", label: "Sport a hry", icon: Trophy },
+  { id: "engine", label: "Simulace a zákony", icon: Zap },
 ];
+
+const primary = new Set<TabId>(["worldmap", "home", "realm", "army", "economy", "world", "council"]);
+const records = new Set<TabId>(["atlas", "chronicles", "feed", "wiki", "codex"]);
 
 export default function MapTopNav({ activeTab, onTabChange, showDevTab, showPersistentTab }: Props) {
   const { sandbox, toggleSandbox, setSandbox } = useSandboxMode();
@@ -49,6 +52,13 @@ export default function MapTopNav({ activeTab, onTabChange, showDevTab, showPers
     ...(showDevTab ? [{ id: "dev" as TabId, label: "Dev", icon: Wrench }, { id: "ailab" as TabId, label: "AI Lab", icon: Brain }] : []),
   ];
 
+  const groups = [
+    { title: "Řízení říše", links: items.filter(item => primary.has(item.id)) },
+    { title: "Záznamy a znalosti", links: items.filter(item => records.has(item.id)) },
+    { title: "Další moduly", links: items.filter(item => !primary.has(item.id) && !records.has(item.id)) },
+  ];
+  const visible = items.filter(item => primary.has(item.id) || item.id === activeTab);
+
   useEffect(() => {
     if (!showDevTab && sandbox) setSandbox(false);
   }, [sandbox, setSandbox, showDevTab]);
@@ -63,18 +73,23 @@ export default function MapTopNav({ activeTab, onTabChange, showDevTab, showPers
               <LayoutGrid className="h-4 w-4" /><span className="hidden sm:inline">Menu</span>
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="z-[100] max-h-[65dvh] w-52 overflow-y-auto">
-            {items.map(({ id, label, icon: Icon }) => (
-              <DropdownMenuItem key={id} onSelect={() => onTabChange(id)}
-                aria-current={activeTab === id ? "page" : undefined}
-                className={cn("gap-2 py-2", activeTab === id && "bg-primary/15 text-primary")}>
-                <Icon className="h-4 w-4" />{label}
-              </DropdownMenuItem>
+          <DropdownMenuContent align="start" className="z-[100] max-h-[75dvh] w-56 overflow-y-auto">
+            {groups.map(group => (
+              <div key={group.title}>
+                <DropdownMenuLabel className="text-xs text-muted-foreground">{group.title}</DropdownMenuLabel>
+                {group.links.map(({ id, label, icon: Icon }) => (
+                  <DropdownMenuItem key={id} onSelect={() => onTabChange(id)}
+                    aria-current={activeTab === id ? "page" : undefined}
+                    className={cn("gap-2 py-2", activeTab === id && "bg-primary/15 text-primary")}>
+                    <Icon className="h-4 w-4" />{label}
+                  </DropdownMenuItem>
+                ))}
+              </div>
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
         <div ref={strip} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-hide">
-        {items.map(({ id, label, icon: Icon }) => {
+        {visible.map(({ id, label, icon: Icon }) => {
           const active = activeTab === id;
           return (
             <Button

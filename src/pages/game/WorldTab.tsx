@@ -4,7 +4,7 @@ import CityStatesPanel from "@/components/CityStatesPanel";
 import EmpireOverview from "@/components/EmpireOverview";
 // ExplorationPanel disabled — legacy mechanic
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { MapPin, Building2, Globe, Castle, Mountain, Eye, EyeOff, Compass, Map, Crown } from "lucide-react";
+import { MapPin, Building2, Globe, Castle, Mountain, Eye, EyeOff, Map, Crown } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Badge } from "@/components/ui/badge";
 import { useDiscoveries } from "@/hooks/useDiscoveries";
@@ -54,7 +54,7 @@ const WorldTab = ({
   const [regions, setRegions] = useState<any[]>([]);
   const [expeditions, setExpeditions] = useState<any[]>([]);
 
-  const { isDiscovered, isAdmin, refetch: refetchDiscoveries } = useDiscoveries(sessionId, currentPlayerName, myRole);
+  const { isDiscovered, isAdmin } = useDiscoveries(sessionId, currentPlayerName, myRole);
 
   const fetchData = async () => {
     const [pRes, rRes, eRes] = await Promise.all([
@@ -87,14 +87,6 @@ const WorldTab = ({
     onEntityClick?.(type, id);
   };
 
-  const handleExploreComplete = async (regionId?: string) => {
-    await fetchData();
-    await refetchDiscoveries();
-    onRefetch();
-    if (regionId) {
-      onEntityClick?.("region", regionId);
-    }
-  };
 
   // Filter data by discoveries for non-admin
   const visibleRegions = isAdmin ? regions : regions.filter(r => isDiscovered("region", r.id));
@@ -137,7 +129,7 @@ const WorldTab = ({
             <EyeOff className="h-10 w-10 text-muted-foreground mx-auto mb-3 opacity-40" />
             <p className="text-sm text-muted-foreground mb-1">Zatím jste neobjevili žádné další oblasti.</p>
             <p className="text-xs text-muted-foreground italic">
-              Vyšlete výpravu a rozšiřte své poznání světa.
+              Objevená města, provincie a regiony se zobrazí zde.
             </p>
           </div>
         ) : (
@@ -164,7 +156,7 @@ const WorldTab = ({
 
             <TabsContent value="cities" className="mt-3">
               {visibleCities.length === 0 ? (
-                <EmptyHint text={isAdmin ? "Žádná města" : "Žádná objevená města — vyšlete výpravu!"} />
+                <EmptyHint text={isAdmin ? "Žádná města" : "Žádná objevená města."} />
               ) : (
                 <CityDirectory
                   sessionId={sessionId} cities={visibleCities} events={events} players={players}
@@ -178,7 +170,7 @@ const WorldTab = ({
             <TabsContent value="provinces" className="mt-3">
               <div className="space-y-2">
                 {visibleProvinces.length === 0 ? (
-                  <EmptyHint text={isAdmin ? "Žádné provincie" : "Žádné objevené provincie — vyšlete výpravu!"} />
+                  <EmptyHint text={isAdmin ? "Žádné provincie" : "Žádné objevené provincie."} />
                 ) : (
                   visibleProvinces.map(p => (
                     <div key={p.id} className="p-3 rounded-lg border border-border bg-card hover:border-primary/40 cursor-pointer transition-colors"
@@ -198,7 +190,7 @@ const WorldTab = ({
             <TabsContent value="regions" className="mt-3">
               <div className="space-y-2">
                 {visibleRegions.length === 0 ? (
-                  <EmptyHint text={isAdmin ? "Žádné regiony" : "Žádné známé regiony — vyšlete výpravu!"} />
+                  <EmptyHint text={isAdmin ? "Žádné regiony" : "Žádné známé regiony."} />
                 ) : (
                   visibleRegions.map(r => {
                     const reg = r as any;
@@ -240,7 +232,7 @@ const WorldTab = ({
             {isAdmin && (
               <TabsContent value="citystates" className="mt-3">
                 <div className="flex items-center gap-2 mb-2">
-                  <Badge variant="outline" className="text-[9px] text-muted-foreground">Legacy — bez napojení na engine</Badge>
+                  <Badge variant="outline" className="text-[9px] text-muted-foreground">Archiv · mimo simulaci</Badge>
                 </div>
                 <CityStatesPanel sessionId={sessionId} cityStates={cityStates} recentEvents={events} players={players} />
               </TabsContent>
@@ -265,35 +257,7 @@ const WorldTab = ({
         )}
       </section>
 
-      {/* ─── Soft divider ─── */}
-      <div className="relative">
-        <div className="absolute inset-0 flex items-center">
-          <div className="w-full border-t border-dashed border-muted-foreground/20" />
-        </div>
-        <div className="relative flex justify-center">
-          <span className="bg-background px-3 text-[10px] text-muted-foreground font-display uppercase tracking-wider">
-            {isAdmin ? "Průzkum" : "Neznámé území"}
-          </span>
-        </div>
-      </div>
 
-      {/* ═══════════════════════════════════════════ */}
-      {/* SECTION B — Exploration (LEGACY — disabled) */}
-      {/* ═══════════════════════════════════════════ */}
-      <section>
-        <div className="flex items-center gap-2 mb-3">
-          <Compass className="h-4 w-4 text-muted-foreground" />
-          <h3 className="font-display font-semibold text-sm text-muted-foreground">
-            Průzkumné výpravy
-          </h3>
-          <Badge variant="outline" className="text-[9px] ml-auto text-muted-foreground">Legacy — deaktivováno</Badge>
-        </div>
-        <div className="p-4 rounded-lg border border-dashed border-muted-foreground/20 bg-muted/5">
-          <p className="text-xs text-muted-foreground italic text-center">
-            Průzkumné výpravy jsou pozastaveny. Svět je prozkoumán při inicializaci mapy.
-          </p>
-        </div>
-      </section>
 
     </div>
   );

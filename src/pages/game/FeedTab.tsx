@@ -1,3 +1,4 @@
+import { useState, useEffect } from "react";
 import EventTimeline from "@/components/EventTimeline";
 import EventInput from "@/components/EventInput";
 import EventNetworkPanel from "@/components/EventNetworkPanel";
@@ -11,6 +12,7 @@ import { Swords, CalendarDays, Network, ScrollText, FileText, Plus, MessageCircl
 import type { EntityIndex } from "@/hooks/useEntityIndex";
 
 interface Props {
+  entry?: { section: "events" | "rumors" } | null;
   sessionId: string;
   session: any;
   events: any[];
@@ -33,18 +35,22 @@ interface Props {
 const FeedTab = ({
   sessionId, session, events, memories, chronicles, responses, players, cities,
   entityTraits, civilizations, currentPlayerName, currentTurn, myRole,
-  entityIndex, onRefetch, onEventClick, onEntityClick,
+  entry, entityIndex, onRefetch, onEventClick, onEntityClick,
 }: Props) => {
+  const [section, setSection] = useState<string>(entry?.section ?? "events");
+  useEffect(() => {
+    if (entry) setSection(entry.section);
+  }, [entry]);
   const isAdmin = myRole === "admin" || myRole === "moderator" || !myRole;
 
   return (
     <div className="space-y-4 pb-20">
       <div className="flex items-center gap-2 py-1">
         <Swords className="h-5 w-5 text-illuminated" />
-        <h2 className="text-lg font-display font-bold">Události & Nástroje</h2>
+        <h2 className="text-lg font-display font-bold">Události a tvorba</h2>
       </div>
 
-      <Tabs defaultValue="events" className="w-full">
+      <Tabs value={section} onValueChange={setSection} className="w-full">
         <TabsList className="w-full justify-start bg-card border border-border h-auto p-1 gap-1 flex-wrap">
           <TabsTrigger value="events" className="font-display text-xs gap-1">
             <Swords className="h-3 w-3" />Správa událostí
@@ -69,7 +75,7 @@ const FeedTab = ({
             <Plus className="h-3 w-3" />Tvorba
           </TabsTrigger>
           <TabsTrigger value="rumors" className="font-display text-xs gap-1">
-            <MessageCircle className="h-3 w-3" />Zvěsti
+            <MessageCircle className="h-3 w-3" />Městské zvěsti
           </TabsTrigger>
         </TabsList>
 

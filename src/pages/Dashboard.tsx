@@ -16,7 +16,6 @@ import ResourceHUD from "@/components/layout/ResourceHUD";
 import DevHUD from "@/components/dev/DevHUD";
 import AppShell from "@/components/layout/AppShell";
 import type { TabId } from "@/components/layout/BottomNav";
-import ActionChooser from "@/components/layout/ActionChooser";
 import WorldEventDetailPanel from "@/components/WorldEventDetailPanel";
 import GameHubFAB from "@/components/layout/GameHubFAB";
 import GameChatFAB from "@/components/GameChatFAB";
@@ -63,7 +62,6 @@ const Dashboard = ({ editorInitiallyOpen = false }: { editorInitiallyOpen?: bool
 
   const [activeTab, setActiveTab] = useState<TabId>("home");
   const [worldEntityTarget, setWorldEntityTarget] = useState<{ type: string; id: string } | null>(null);
-  const [showActionChooser, setShowActionChooser] = useState(false);
   const [eventDetailId, setEventDetailId] = useState<string | null>(null);
   const [showNewTurnDialog, setShowNewTurnDialog] = useState(false);
   const [newTurnNumber, setNewTurnNumber] = useState(0);
@@ -78,8 +76,12 @@ const Dashboard = ({ editorInitiallyOpen = false }: { editorInitiallyOpen?: bool
   const [chronicle0, setChronicle0] = useState<{ text: string; title: string; sidebar: any } | null>(null);
   const [showChronicle0, setShowChronicle0] = useState(false);
   const [showVictory, setShowVictory] = useState(false);
-  const [realmLink, setRealmLink] = useState<{ section: "trade" | "diplomacy"; cityId: string | null } | null>(null);
+  const [feedLink, setFeedLink] = useState<{ section: "events" | "rumors" } | null>(null);
+  const [chronicleLink, setChronicleLink] = useState<{ section: "mychronicle" | "worldchronicle" } | null>(null);
+  const [realmLink, setRealmLink] = useState<{ section: "trade" | "diplomacy" | "decl"; cityId: string | null } | null>(null);
   useEffect(() => {
+    if (activeTab !== "feed") setFeedLink(null);
+    if (activeTab !== "chronicles") setChronicleLink(null);
     if (activeTab !== "realm") setRealmLink(null);
   }, [activeTab]);
   const [cityActionsTarget, setCityActionsTarget] = useState<string | null>(null);
@@ -285,6 +287,15 @@ const Dashboard = ({ editorInitiallyOpen = false }: { editorInitiallyOpen?: bool
     );
   }
 
+  const openModule = (tab: string) => {
+    if (tab === "trade" || tab === "diplomacy" || tab === "decl") {
+      setRealmLink({ section: tab, cityId: null });
+      handleTabChange("realm");
+    } else {
+      handleTabChange(tab as TabId);
+    }
+  };
+
   const handleAction = (action: string, payload?: any) => {
     console.log(`Dashboard handleAction: ${action}`);
 
@@ -293,22 +304,22 @@ const Dashboard = ({ editorInitiallyOpen = false }: { editorInitiallyOpen?: bool
       return;
     }
 
+    if (action === "view_declarations") return openModule("decl");
+    if (action === "view_rumors" || action === "create_event" || action === "view_drafts") {
+      setFeedLink({ section: action === "view_rumors" ? "rumors" : "events" });
+      return handleTabChange("feed");
+    }
+    if (action === "write_chronicle" || action === "open_chronicles") {
+      setChronicleLink({ section: action === "write_chronicle" ? "mychronicle" : "worldchronicle" });
+      return handleTabChange("chronicles");
+    }
     const tabMap: Record<string, TabId> = {
-      open_chronicles: "chronicles",
-      open_realm: "realm",
-      manage_armies: "realm",
+      open_realm: "home",
+      manage_armies: "army",
       view_threats: "realm",
-      send_expedition: "world",
-      launch_expedition: "world",
-      create_event: "feed",
-      write_chronicle: "chronicles",
       add_rumor: "chronicles",
       add_city_rumor: "chronicles",
       add_aftermath_rumor: "chronicles",
-      view_drafts: "chronicles",
-      view_rumors: "chronicles",
-      view_declarations: "feed",
-      ai_generate: "chronicles",
       generate_city_story: "chronicles",
       add_related_entity: "codex",
       no_actions: "feed",
@@ -317,13 +328,11 @@ const Dashboard = ({ editorInitiallyOpen = false }: { editorInitiallyOpen?: bool
       dev_gen_rumors: "dev",
       dev_hydrate: "dev",
     };
-
-    const targetTab = tabMap[action] || "chronicles";
-    setActiveTab(targetTab);
-
-    const implemented = ["open_realm", "manage_armies", "create_event", "write_chronicle", "add_rumor", "view_drafts", "view_rumors", "view_declarations", "view_threats"];
-    if (!implemented.includes(action)) {
-      toast.info(`Akce "${action}" — přesměrováno na ${targetTab}`, { description: "Plná implementace bude brzy dostupná." });
+    const target = tabMap[action];
+    if (!target) return;
+    handleTabChange(target);
+    if (!["open_realm", "manage_armies", "view_threats"].includes(action)) {
+      toast.info("Otevřen související modul. Přímá akce zatím není dostupná.");
     }
   };
 
@@ -466,7 +475,6 @@ const Dashboard = ({ editorInitiallyOpen = false }: { editorInitiallyOpen?: bool
             players={players}
           />
           </div>
-          <ActionChooser open={showActionChooser} onClose={() => setShowActionChooser(false)} onAction={handleAction} />
           <FoundSettlementDialog
             open={showFoundDialog}
             onClose={() => setShowFoundDialog(false)}
@@ -538,7 +546,7 @@ const Dashboard = ({ editorInitiallyOpen = false }: { editorInitiallyOpen?: bool
     >
       <ErrorBoundary>
       <div className={activeTab === "worldmap" || mapDetailOpen ? "hidden" : "map-workspace-panel"}>
-      {activeTab === "home" && <HomeTab {...sharedProps} onFoundCity={() => setShowFoundDialog(true)} onTabChange={(tab) => setActiveTab(tab as TabId)} />}
+      {activeTab === "home" && <HomeTab {...sharedProps} onFoundCity={() => setShowFoundDialog(true)} onTabChange={openModule} />}
       {activeTab === "world" && <WorldTab {...sharedProps} worldEntityTarget={worldEntityTarget} onClearWorldEntityTarget={() => setWorldEntityTarget(null)} />}
       {activeTab === "realm" && <RealmTab {...sharedProps} entry={realmLink} />}
       {activeTab === "army" && (
@@ -562,11 +570,11 @@ const Dashboard = ({ editorInitiallyOpen = false }: { editorInitiallyOpen?: bool
           myRole={myRole}
           onEntityClick={handleEntityClick}
           onRefetch={refetch}
-          onTabChange={(tab) => setActiveTab(tab as TabId)}
+          onTabChange={openModule}
         />
       )}
-      {activeTab === "chronicles" && <ChroniclesTab {...sharedProps} />}
-      {activeTab === "feed" && <FeedTab {...sharedProps} />}
+      {activeTab === "chronicles" && <ChroniclesTab {...sharedProps} entry={chronicleLink} />}
+      {activeTab === "feed" && <FeedTab {...sharedProps} entry={feedLink} />}
       {activeTab === "engine" && (
         <EngineTab
           sessionId={session.id}

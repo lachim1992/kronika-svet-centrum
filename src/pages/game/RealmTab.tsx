@@ -8,13 +8,12 @@ import DeclarationsPanel from "@/components/DeclarationsPanel";
 import SecretObjectivesPanel from "@/components/SecretObjectivesPanel";
 import TurnProgressionPanel from "@/components/TurnProgressionPanel";
 import RealmDashboard from "@/components/RealmDashboard";
-import TradeFlowExplorer from "@/components/economy/TradeFlowExplorer";
 import RealmPopulationAnalytics from "@/components/realm/RealmPopulationAnalytics";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ArrowLeftRight, Shield, Swords, Feather, Megaphone, Target, Sparkles, Clock, Crown, Users } from "lucide-react";
 
 interface Props {
-  entry?: { section: "trade" | "diplomacy"; cityId: string | null } | null;
+  entry?: { section: "trade" | "diplomacy" | "decl"; cityId: string | null } | null;
   sessionId: string;
   session: any;
   events: any[];
@@ -72,7 +71,7 @@ const RealmTab = ({
             <Feather className="h-3 w-3" />Diplomacie
           </TabsTrigger>
           <TabsTrigger value="trade" className="font-display text-xs gap-1">
-            <ArrowLeftRight className="h-3 w-3" />Dohody
+            <ArrowLeftRight className="h-3 w-3" />Obchodní dohody
           </TabsTrigger>
           <TabsTrigger value="war" className="font-display text-xs gap-1">
             <Swords className="h-3 w-3" />Válka
@@ -93,7 +92,6 @@ const RealmTab = ({
             sessionId={sessionId} currentPlayerName={currentPlayerName}
             currentTurn={currentTurn} myRole={myRole} cities={cities} realm={realm} onRefetch={onRefetch}
           />
-          <TradeFlowExplorer sessionId={sessionId} currentTurn={currentTurn} cities={cities} playerName={currentPlayerName} />
         </TabsContent>
 
         <TabsContent value="population" className="mt-3">
