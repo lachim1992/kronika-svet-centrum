@@ -45,7 +45,7 @@ describe("server-authoritative stack deactivation", () => {
     expect(f.tables.military_stacks.find(s => s.id === "c").is_active).toBe(true);
     expect(f.tables.realm_resources[0]).toMatchObject({
       manpower_pool: 990, manpower_available: 990, manpower_committed: 10, manpower_mobilized: 10,
-      over_mobilized: false, military_gold_upkeep: 1, military_food_upkeep: 1,
+      over_mobilized: false, military_gold_upkeep: 1, military_food_upkeep: 0.04, // 10 active soldiers × 0.004
     });
   });
 
@@ -136,7 +136,7 @@ describe("canonical manpower and inactive upkeep", () => {
     const breakdown = computeWorkforceBreakdown(cities, 0.1, 0, 0, soldiers);
     expect(computeMilitaryLedgerPatch(cities, stacks, breakdown)).toEqual({
       manpower_pool: 400, manpower_available: 400, manpower_committed: 100, manpower_mobilized: 100,
-      over_mobilized: false, military_gold_upkeep: 1, military_food_upkeep: 1,
+      over_mobilized: false, military_gold_upkeep: 1, military_food_upkeep: 0.4, // 100 active soldiers × 0.004
     });
     expect(activeUpkeepStacks(stacks)).toHaveLength(1);
     expect(computeArmyGoldUpkeep(stacks)).toBe(1);
