@@ -84,6 +84,20 @@ Deno.serve(async (req:Request)=>{
     !plannedExpansionError && (plannedExpansion?.length||0)>0,
   );
   const buildingLimit=allocation.buildingLimit;
+  // Slot 2 is the only expansion slot. Unused slots may fund villages.
+  // Reserve before locking a plan: losing workers must not strand plans in "executing".
+  // A refused or interrupted attempt still consumes its slot (a survey may have been paid).
+  async function reserve(kind:"building"|"expansion"|"village", key:string) {
+    const slots=kind==="expansion"?[2]:kind==="building"&&buildingLimit===1?[1]:[1,2];
+    for(const slot of slots) {
+      const {error}=await db.from("neutral_investment_slots").insert({
+        session_id:sessionId,closed_turn:closedTurn,slot,kind,action_key:key
+      });
+      if(!error)return true;
+      if(error.code!=="23505")throw new Error("Cannot reserve neutral investment: "+error.message);
+    }
+    return false;
+  }
   for(const p of rotating) {
     if(actions>=buildingLimit)break;
     // Re-check owner, city, template and cash NOW. The plan quote is only informational;
@@ -114,6 +128,7 @@ Deno.serve(async (req:Request)=>{
     if(!sufficient(realm,p)){results.push({cityId:p.city_id,owner:p.owner_player,status:"saving"});continue;}
 
     // Compare-and-swap prevents duplicate execution if a retry/parallel worker sees the same plan.
+    if(!await reserve("building",p.city_id+"|"+p.action))continue;
     const {data:locked,error:lockError}=await db.from("neutral_city_investment_plans")
       .update({status:"executing",updated_at:new Date().toISOString()})
       .eq("session_id",sessionId).eq("turn_number",closedTurn).eq("city_id",p.city_id)
@@ -168,8 +183,9 @@ Deno.serve(async (req:Request)=>{
     else {
     const available=[...(expansions||[])].sort((a,b)=>a.city_id.localeCompare(b.city_id));
     const offset=available.length?closedTurn%available.length:0;
+    let expansionsAttempted=0;
     for(const e of [...available.slice(offset),...available.slice(0,offset)]) {
-      if(actions>=2||closedTurn%3!==0)break;
+      if(actions>=2||expansionsAttempted>=allocation.expansionLimit||closedTurn%3!==0)break;
       const [cityResult,realmResult,hexResult]=await Promise.all([
         db.from("cities").select("id,owner_player,status").eq("id",e.city_id)
           .eq("session_id",sessionId).maybeSingle(),
@@ -184,6 +200,8 @@ Deno.serve(async (req:Request)=>{
           city.status!=="ok"||hex.owner_player!==null||!hex.is_passable||
           /sea|ocean|lake|water/.test(hex.biome_family||""))continue;
       if(number(rr.gold_reserve)<number(e.quote_gold)+40)continue;
+      if(!await reserve("expansion",e.city_id))break;
+      expansionsAttempted++;
       const {data:locked,error:lockError}=await db.from("neutral_city_expansion_plans")
         .update({status:"executing"})
         .eq("session_id",sessionId).eq("turn_number",closedTurn).eq("city_id",e.city_id)
@@ -240,6 +258,7 @@ Deno.serve(async (req:Request)=>{
         const plan=planNeutralVillage({sessionId,closedTurn,city:city as any,gold:number(realmRes.data.gold_reserve),
           parcels:(parcelRes.data||[]) as any,villages:(villagesRes.data||[]) as any,roads:(roadsRes.data||[]) as any,lastUpgradeTurn});
         if(!plan)continue;
+        if(!await reserve("village",plan.commandId))continue;
         actions++;
         const actor={name:city.owner_player,type:"ai_faction"};
         const body=plan.kind==="create"

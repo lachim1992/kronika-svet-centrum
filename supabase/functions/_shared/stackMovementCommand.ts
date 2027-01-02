@@ -35,13 +35,14 @@ export async function applyStackMove(
   // Load stack
   const { data: stack, error: stackErr } = await supabase
     .from("military_stacks")
-    .select("id, player_name, controller_player, hex_q, hex_r, grid_x, grid_y, moved_this_turn, is_deployed, is_active")
+    .select("id, player_name, controller_player, hex_q, hex_r, grid_x, grid_y, moved_this_turn, travel_route_id, is_deployed, is_active")
     .eq("id", stackId)
     .eq("session_id", sessionId)
     .maybeSingle();
 
   if (stackErr || !stack) return { ok: false, error: "Stack nenalezen.", code: "STACK_NOT_FOUND" };
   if (stack.player_name !== actorName && stack.controller_player !== actorName) return { ok: false, error: "Tento stack není tvůj.", code: "NOT_OWNER" };
+  if (stack.travel_route_id) return {ok:false, error:"Armáda je na cestě.", code:"IN_TRANSIT"};
   if (!isStackActive(stack)) return { ok: false, error: STACK_INACTIVE_TEXT, code: "STACK_INACTIVE" };
   if (!bypassMovedThisTurn && stack.moved_this_turn) {
     return { ok: false, error: "Tato jednotka se již tento tah přesunula.", code: "ALREADY_MOVED" };
@@ -122,6 +123,8 @@ export async function applyStackMove(
     .eq("id", stackId)
     .eq("session_id", sessionId)
     .eq("is_active", true);
+  updateQuery = updateQuery.is("travel_route_id", null);
+  if (!bypassMovedThisTurn) updateQuery = updateQuery.eq("moved_this_turn", false);
   updateQuery = gridKind === "square4"
     ? updateQuery.eq("grid_x", stackQ).eq("grid_y", stackR)
     : updateQuery.eq("hex_q", stackQ).eq("hex_r", stackR);
@@ -195,10 +198,11 @@ export async function applyStackMicroMove(
     return { ok: false, error: MICRO_BLOCK_TEXT.too_short, code: "PATH_INVALID" };
   }
   const { data: stack, error: stackErr } = await supabase.from("military_stacks")
-    .select("id, player_name, controller_player, grid_x, grid_y, hex_q, hex_r, parcel_index, moved_this_turn, is_active")
+    .select("id, player_name, controller_player, grid_x, grid_y, hex_q, hex_r, parcel_index, moved_this_turn, travel_route_id, is_active")
     .eq("id", stackId).eq("session_id", sessionId).maybeSingle();
   if (stackErr || !stack) return { ok: false, error: "Armáda nenalezena.", code: "STACK_NOT_FOUND" };
   if (stack.player_name !== actorName && stack.controller_player !== actorName) return { ok: false, error: "Tato armáda není tvoje.", code: "NOT_OWNER" };
+  if (stack.travel_route_id) return {ok:false, error:"Armáda je na cestě.", code:"IN_TRANSIT"};
   if (!isStackActive(stack)) return { ok: false, error: STACK_INACTIVE_TEXT, code: "STACK_INACTIVE" };
   // Passage rights are the owner's, even when a controller gives the order.
   const ownerName = stack.player_name;
@@ -237,6 +241,7 @@ export async function applyStackMicroMove(
   let upd = supabase.from("military_stacks")
     .update({ grid_x: dest.gridX, grid_y: dest.gridY, hex_q: dest.gridX, hex_r: dest.gridY, parcel_index: dest.parcelIndex, moved_this_turn: true })
     .eq("id", stackId).eq("session_id", sessionId).eq("moved_this_turn", false).eq("is_active", true);
+  upd = upd.is("travel_route_id", null);
   upd = legacyGrid ? upd.is("grid_x", null).eq("hex_q", stack.grid_x).eq("hex_r", stack.grid_y) : upd.eq("grid_x", stack.grid_x).eq("grid_y", stack.grid_y);
   upd = stack.parcel_index === null ? upd.is("parcel_index", null) : upd.eq("parcel_index", stack.parcel_index);
   const { data: updated, error: updErr } = await upd.select("id").maybeSingle();

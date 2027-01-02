@@ -2054,15 +2054,18 @@ async function executeMoveStackRoute(
 
   // Verify stack
   const { data: stack } = await supabase.from("military_stacks")
-    .select("id, player_name, current_node_id, travel_route_id, hex_q, hex_r")
+    .select("id, player_name, current_node_id, travel_route_id, hex_q, hex_r, is_active, moved_this_turn")
     .eq("id", stackId).eq("session_id", sessionId).single();
 
   if (!stack) return { events: [], error: "Stack not found" };
   if (stack.player_name !== actor.name) return { events: [], error: "Not your stack" };
+  if (!isStackActive(stack)) return { events: [], error: "Inactive stack" };
+  if (stack.moved_this_turn) return { events: [], error: "Stack already moved this turn" };
   if (stack.travel_route_id) return { events: [], error: "Stack is already in transit" };
 
   // Find the route connecting current node to target
   const fromNodeId = stack.current_node_id;
+  if (targetNodeId === fromNodeId) return { events: [], error: "Already at destination" };
   if (!fromNodeId) return { events: [], error: "Stack is not at a strategic node — use hex movement or assign to node first" };
 
   let selectedRouteId = routeId;
@@ -2097,6 +2100,7 @@ async function executeMoveStackRoute(
   const { data: targetNode } = await supabase.from("province_nodes")
     .select("name, hex_q, hex_r, owner_player").eq("id", targetNodeId).single();
 
+  if (!targetNode) return { events: [], error: "Destination unavailable" };
   // Phase 6 — strategic march into foreign territory needs war, open borders or an alliance.
   const { pacts: routePacts, wars: routeWars } = await loadDiplomacyState(supabase, sessionId);
   const routeAccess = checkTerritoryAccess(routePacts, routeWars, actor.name, [targetNode?.owner_player]);
@@ -2107,14 +2111,18 @@ async function executeMoveStackRoute(
 
 
   // Update stack: set travel state + stance
-  await supabase.from("military_stacks").update({
+  const {data: departed, error: departureError} = await supabase.from("military_stacks").update({
     travel_route_id: selectedRouteId,
     travel_target_node_id: targetNodeId,
     travel_progress: 0,
     travel_departed_turn: turnNumber,
     moved_this_turn: true,
     stance: "marching",
-  }).eq("id", stackId);
+  }).eq("id", stackId).eq("session_id", sessionId).eq("player_name", actor.name)
+    .eq("current_node_id", fromNodeId).eq("is_active", true).eq("moved_this_turn", false)
+    .is("travel_route_id", null).select("id").maybeSingle();
+  if (departureError) return { events: [], error: "Failed to save departure", status: 500 };
+  if (!departed?.id) return { events: [], error: "Stack changed before departure", status: 409 };
 
   const routeLabels: Record<string, string> = {
     land_road: "silnici", river_route: "říční cestu", sea_lane: "námořní trasu",

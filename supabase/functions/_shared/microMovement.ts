@@ -37,8 +37,8 @@ export const microKey = (m: Micro) => `${m.x},${m.y}`;
 /** Movement cost (tenths) to enter a micro square; null = impassable. Roads (incl. bridges) always cost ROAD_COST. */
 export function microEntryCost(t: MicroTerrain | undefined): number | null {
   if (!t) return null;
-  if (t.road) return ROAD_COST;
   if (t.macroPassable === false || t.macroBiome === "sea") return null;
+  if (t.road) return ROAD_COST; // bridges on passable land only
   if (t.subBiome) {
     if (IMPASSABLE_SUB.has(t.subBiome)) return null;
     return COST_BY_SUB_BIOME[t.subBiome] ?? 30;

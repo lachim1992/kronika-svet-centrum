@@ -1,3 +1,4 @@
+import { DEMAND } from "./demandModel.ts";
 /** Shared by the simulation and UI. Mobilization policy is a ceiling, not soldiers. */
 export const ACTIVE_POP_WEIGHTS = { peasants: 1, burghers: 0.7, clerics: 0.2, warriors: 0.9 };
 export const DEFAULT_ACTIVE_POP_RATIO = 0.5;
@@ -63,11 +64,12 @@ export function computeMilitaryLedgerPatch(cities:any[],stacks:any[],breakdown:R
   const mobilized=actualSoldiers(stacks);
   const overMobilized=totalPopulation>0&&mobilized>Math.floor(totalPopulation*0.10);
   const upkeepMult=overMobilized?1.5:1;
-  let goldUpkeep=0,foodUpkeep=0;
+  // Integer provision requirement. The goods ledger alone consumes fractional rations.
+  const foodUpkeep=Math.ceil(mobilized*DEMAND.militaryPerSoldier);
+  let goldUpkeep=0;
   for(const stack of stacks){
     const men=actualSoldiers([stack]);
     goldUpkeep+=Math.ceil(men*0.003*upkeepMult);
-    foodUpkeep+=Math.ceil(men*0.004*upkeepMult);
   }
   const free=Math.max(0,Math.floor(breakdown.workforce));
   return {
