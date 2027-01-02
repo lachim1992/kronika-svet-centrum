@@ -17,7 +17,7 @@ import { BASKET_KEYS, basketSpec, needBand, alertPriority, shortageEffect, baske
 import {spurWalk,spurCapacity,nodeCatchmentRadius,cityCatchmentRadius,SPUR_COST_PER_TILE} from './roadCatchment.ts';
 import { parseInputItem, consumedPerBatch, isFactor, isStaged } from './inputKinds.ts';
 import { DISTINCTIVE_RECIPE_KEYS } from './productionCatalog.ts';
-import { buildRouteGraph, shortestTree, tracePath, usablePath, routeFrictionClass } from './landedRoute.ts';
+import { freightCost, buildRouteGraph, shortestTree, tracePath, usablePath, routeFrictionClass } from './landedRoute.ts';
 import { autoAllocationDetail, inventoryBackpressure, craftsmanship, expectedInputCost, PRODUCT_MARKET } from './productMarket.ts';
 
 const nonnegative=(v:unknown)=>Math.max(0,Number(v)||0);
@@ -441,7 +441,7 @@ export async function computeCanonicalEconomy(sb:any,session:string,options:{par
       const tariff=(IDEOLOGIES[dst.ideology]||IDEOLOGIES.customary_local).tariff;
       const suppliers=gd?cities.filter(s=>s.id!==city&&supplies(s.id,good)&&!blocked.has(`${s.owner}|${dst.owner}`)).flatMap(s=>{
         const p=pathFor(s.cell,dst.cell,gd);if(!usablePath(p))return [];
-        return [{city:s.id,sourcePrice:refPrice(s.id,good),transport:p.cost*(IDEOLOGIES[s.ideology]||IDEOLOGIES.customary_local).merchantFriction,
+        return [{city:s.id,sourcePrice:refPrice(s.id,good),transport:freightCost(p,(IDEOLOGIES[s.ideology]||IDEOLOGIES.customary_local).merchantFriction),
           tolls:p.tolls,tariffRate:tariff,risk:p.risk,loss:p.loss}];}):[];
       // Local means physical local supply (producer or carried stock), not merely a quoted price.
       const hasLocal=supplies(city,good)||priorStored.has(k);

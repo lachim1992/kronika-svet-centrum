@@ -4,7 +4,7 @@ import { householdPurchaseCandidates } from "../_shared/householdPurchases.ts";
 import { accrueComposition, scaleAccrual } from "../_shared/constructionMaterials.ts";
 import { STRATEGIC_TIER_BONUSES } from "../_shared/strategicEffects.ts";
 import { planFiscalWrites } from '../_shared/atomicWrites.ts';
-import { treasuryBreakdown } from '../_shared/treasury.ts';
+import { treasuryBreakdown, legacyRouteSettlement } from '../_shared/treasury.ts';
 import { capitalStockDelta } from "../_shared/productMarket.ts";
 import { computeWorkforceBreakdown, actualSoldiers, computeMilitaryLedgerPatch, workforceLawModifiers } from "../_shared/manpower.ts";
 import { promotedSettlementTier, applyPopulationLoss } from "../_shared/demographics.ts";
@@ -1006,27 +1006,12 @@ Deno.serve(async (req) => {
 
       if (routeBlocked) continue;
 
-      // Apply tolls
-      totalTollsPaid += tollTotal;
-
-      // ── Trade value calculation ──
-      if (route.gold_per_turn) {
-        tradeGoldDelta += Math.round((route.gold_per_turn || 0) * efficiency) - tollTotal;
-      }
-      const isSender = route.from_player === playerName;
-      if (isLegacyFoodResource(route.resource_type) || isLegacyFoodResource(route.return_resource_type)) {
-        // Historical food-labelled L3 routes must not turn a projection into gold or food.
+      const foodRoute = isLegacyFoodResource(route.resource_type) || isLegacyFoodResource(route.return_resource_type);
+      const settlement = legacyRouteSettlement(route, route.from_player === playerName, efficiency, safety, tollTotal, foodRoute);
+      totalTollsPaid += settlement.toll;
+      tradeGoldDelta += settlement.net;
+      if (foodRoute) {
         logEntries.push(`🌾 Stará potravinová trasa s ${otherPlayer} je mimo fyzický obchod a nepřipisuje zlato ani potraviny`);
-      } else if (route.resource_type && route.amount_per_turn) {
-        const amt = route.amount_per_turn || 0;
-        if (isSender) {
-          tradeGoldDelta -= Math.round(amt * 0.5);
-          const recvAmt = Math.round((route.return_amount || 0) * efficiency * safety);
-          tradeGoldDelta += Math.round(recvAmt * 0.5) - tollTotal;
-        } else {
-          tradeGoldDelta += Math.round(amt * efficiency * safety * 0.5) - tollTotal;
-          tradeGoldDelta -= Math.round((route.return_amount || 0) * 0.5);
-        }
       }
     }
 

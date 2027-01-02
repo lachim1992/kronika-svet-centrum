@@ -21,3 +21,23 @@ export function treasuryBreakdown(i: {
     turn_fiscal_delta: closing - i.opening,
   };
 }
+
+/** Legacy route values are gross until the single route toll is applied. */
+export function legacyRouteSettlement(
+  route: { gold_per_turn?: number | null; resource_type?: string | null;
+    amount_per_turn?: number | null; return_amount?: number | null },
+  sender: boolean, efficiency: number, safety: number, toll: number, food: boolean,
+) {
+  if (food) return { net: 0, toll: 0 };
+  const barter = !!route.resource_type && !!route.amount_per_turn;
+  if (!route.gold_per_turn && !barter) return { net: 0, toll: 0 };
+  let gross = Math.round((route.gold_per_turn || 0) * efficiency);
+  if (barter) {
+    const amount = route.amount_per_turn || 0;
+    const returned = route.return_amount || 0;
+    gross += sender
+      ? Math.round(Math.round(returned * efficiency * safety) * 0.5) - Math.round(amount * 0.5)
+      : Math.round(amount * efficiency * safety * 0.5) - Math.round(returned * 0.5);
+  }
+  return { net: gross - toll, toll };
+}

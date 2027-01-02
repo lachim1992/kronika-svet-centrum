@@ -1,7 +1,7 @@
 import { allocateRuralLabor, RURAL_WORKFORCE_SHARE } from './ruralGameplay.ts';
 import { fuelGuidance } from './fuelGuidance.ts';
 import { assertPhysicalTradeJournal } from './physicalTradeJournal.ts';
-import { buildRouteGraph, shortestTree, tracePath, usablePath, routeFrictionClass, type RoutePath } from './landedRoute.ts';
+import { freightCost, buildRouteGraph, shortestTree, tracePath, usablePath, routeFrictionClass, type RoutePath } from './landedRoute.ts';
 import { ECONOMY as C, IDEOLOGIES, BASKET_SECTOR, BASKET_TIER, DEMAND_WEIGHTS, type Sector } from './economyConfig.ts';
 import { isFactor, isStaged, fallbackOf, kindOf, wearOf, consumedPerBatch, factorMultiplier, type KindedInput } from './inputKinds.ts';
 import { computeWorkforceBreakdown } from './manpower.ts';
@@ -333,7 +333,7 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
   const landed=(src:City,dst:City,g:Good,minQ=-Infinity,wanted=Infinity)=>{const p=route(src.cell,dst.cell,g);if(!p||p.loss>=1||p.capacity<=0)return null;
     const policy=IDEOLOGIES[src.ideology]||IDEOLOGIES.customary_local,targetPolicy=IDEOLOGIES[dst.ideology]||IDEOLOGIES.customary_local;
     const sd=priceDetail(src.id,g.key),eq=peekQuality(stock(src.id,g.key),wanted,minQ),qf=1+eq*C.qualityPremium;
-    return {...landedInputCost({sourcePrice:sd.base_price*sd.scarcity_factor*qf,transport:p.cost*policy.merchantFriction,tolls:p.tolls,
+    return {...landedInputCost({sourcePrice:sd.base_price*sd.scarcity_factor*qf,transport:freightCost(p,policy.merchantFriction),tolls:p.tolls,
       tariffRate:targetPolicy.tariff,destinationPrice:priceOf(dst.id,g.key),risk:p.risk,loss:p.loss}),
       eligible_quality:eq,source_scarcity_factor:sd.scarcity_factor,source_quality_factor:qf};};
   /** Why the last household-ward transfer into a city×good was refused; diagnostics only, never alters stock. */
@@ -349,12 +349,13 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
     const empty=available(stock(src.id,g.key))<=C.minLot;
     if(!prev||!empty||prev.reason==='source_empty')tradeRefusals.set(k,{reason:empty?'source_empty':r,source:empty?null as any:src.id});
     return 0;};
-  const transfer=(src:City,dst:City,g:Good,wanted:number,reason:string,via:string[]=[],keep=0,minQ=-Infinity)=>{
+  const exhaustedRoutes = new Set<string>();
+  const transfer=(src:City,dst:City,g:Good,wanted:number,reason:string,via:string[]=[],keep=0,minQ=-Infinity,alternate?:Path):number=>{
     // Exact fast path: from an empty source every branch below ends in refuse(), and refuse() of an
     // empty source records the same outcome whatever the reason — skip routing/pricing entirely.
     if(available(stock(src.id,g.key))<=C.minLot){if(!tradeBlocked(src,dst)&&(src.id===dst.id||wanted<C.minLot))return 0;return refuse(src,dst,g,reason,'source_empty');}
     if(tradeBlocked(src,dst))return refuse(src,dst,g,reason,'trade_blocked');
-    if(src.id===dst.id||wanted<C.minLot)return 0;const p=route(src.cell,dst.cell,g);if(!p||p.loss>=1)return refuse(src,dst,g,reason,'route_unreachable');
+    if(src.id===dst.id||wanted<C.minLot)return 0;const p=alternate??route(src.cell,dst.cell,g);if(!p||p.loss>=1)return refuse(src,dst,g,reason,'route_unreachable');
     const policy=IDEOLOGIES[src.ideology]||IDEOLOGIES.customary_local;
     const targetPolicy=IDEOLOGIES[dst.ideology]||IDEOLOGIES.customary_local;
     const b=stock(src.id,g.key),db=stock(dst.id,g.key);const fame=priorFame.get(key(src.id,g.key));
@@ -365,7 +366,7 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
     // Industrial inputs are pulled by factories, not by shoppers: they reach further.
     const reach=(C.localReach+g.density+g.strategic*C.regionalReach+g.prestige*C.regionalReach+(branded?fame!.fame:0))
       *(reason==='production_input'?C.inputReachBonus:1);
-    const transport=p.cost*policy.merchantFriction;
+    const transport=freightCost(p,policy.merchantFriction);
     if(p.cost>reach*policy.reach)return refuse(src,dst,g,reason,'beyond_reach');
     const sd=priceDetail(src.id,g.key),sourcePrice=branded?sd.local_price/Math.max(C.epsilon,sd.fame_factor):sd.local_price,dd=priceDetail(dst.id,g.key),destinationPrice=dd.local_price;
     const risk=p.edges.reduce((a,e)=>a+n(e.risk),0)*C.priceRiskCost*destinationPrice;
@@ -388,6 +389,26 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
     // Quality-filtered sourcing: only lots meeting the buyer recipe's minQuality may be shipped.
     const shippable=minQ>0?Math.min(available(b)-keep,eligibleQty(b,minQ)):available(b)-keep;
     const qty=Math.min(Math.max(0,shippable),wanted/(1-p.loss),p.capacity)*targetPolicy.imports;
+    // Try one residual path only when a consumer shipment hits a real bottleneck.
+    // Keep the static route cache intact. Bound the work on congested maps.
+    const canDivert=!alternate && (reason==='household_consumption'||reason==='regional_redistribution')
+      && targetPolicy.imports===1 && shippable>=C.minLot && p.capacity<Math.min(shippable,wanted/(1-p.loss));
+    const divert=(remaining:number)=>{
+      if(!canDivert || remaining<C.minLot)return 0;
+      const pair=JSON.stringify([src.cell,dst.cell,g.bulk]);
+      if(exhaustedRoutes.has(pair))return refuse(src,dst,g,reason,'route_capacity');
+      const load=Math.max(1,g.bulk);
+      const tree=shortestTree(graph,src.cell,g,e=>e.capacity-(reserved.get(e.id)||0)>=C.minLot*load);
+      const alt=tracePath(tree,src.cell,dst.cell,g);
+      if(!alt){
+        // Reservations only grow during a solve. A disconnected pair stays disconnected.
+        exhaustedRoutes.add(pair);
+        return refuse(src,dst,g,reason,'route_capacity');
+      }
+      alt.capacity=Math.min(...alt.edges.map(e=>(e.capacity-(reserved.get(e.id)||0))/load));
+      return transfer(src,dst,g,remaining,reason,via,keep,minQ,alt);
+    };
+    if(qty<C.minLot && canDivert)return divert(wanted);
     if(qty<C.minLot){const r:TradeRefusal=available(b)<=keep+C.minLot?(available(b)<=C.minLot?'source_empty':'source_retained'):'route_capacity';return refuse(src,dst,g,reason,r);}const delivered=qty*(1-p.loss),before=available(db);
     void before;const drawn=drawLots(b,qty,minQ),shippedQuality=lotQuality(drawn,b.quality);
     for(const x of drawn)pushLot(db,x.qty*delivered/qty,x.quality,x.origin); // lots keep origin + quality in transit
@@ -399,7 +420,8 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
     flows.push({good:g.key,source:src.id,destination:dst.id,qty,delivered,quality:shippedQuality,gross_value:delivered*saleUnit,
       transport_cost:qty*transport,tolls,net_value:delivered*saleUnit-qty*transport-tolls,reason:branded&&reason==='household_consumption'?'famous_good_demand':reason,
       path:p.cells,edges:p.edges.map(e=>e.id),via_hubs:via.filter(id=>p.cells.includes(cityById.get(id)?.cell||'')),famous:branded?key(src.id,g.key):null,
-      source_price:sourcePrice,destination_price:destinationPrice,destination_wtp:destinationWTP,expected_margin:margin*delivered});return delivered;
+      source_price:sourcePrice,destination_price:destinationPrice,destination_wtp:destinationWTP,expected_margin:margin*delivered});
+    return delivered+divert(wanted-delivered);
 
   };
   // Resolve upstream recipes before their customers, independently of database UUIDs.
@@ -955,7 +977,10 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
 
   for(const x of industrialInputs){const a=acquisition.get(x.producer)?.get(x.good);
     x.imported=a?.qty??0;x.supplier=a?.chosen??null;x.landed_unit_cost=a&&a.qty>0?a.cost/a.qty:null;
-    x.received=Math.min(x.planned,x.local+x.imported);x.unmet=Math.max(0,x.planned-x.received);
+    // Repeated fuel-limited batches can consume more than the initial plan.
+    // Preserve the initial forecast, but never report less received than physically used.
+    x.local=Math.max(x.local,x.used-x.imported);
+    x.received=Math.min(Math.max(x.planned,x.used),x.local+x.imported);x.unmet=Math.max(0,x.planned-x.received);
     if(x.unmet>C.epsilon){const c=cityById.get(x.city),g=goodByKey.get(x.good);
       if(!c||!g)continue;
       const holders=cities.filter(s=>s.id!==c.id&&available(stock(s.id,g.key))>C.minLot);
@@ -1034,12 +1059,12 @@ export function resolveGoodsEconomy(snapshot: Snapshot) {
     for(const sub of finalSubstitutes.get(g.key)!){
       if(missing<C.minLot)break;
       const eff=substitutionEfficiency(g,sub,{nutritionOnly:demandClass==='critical_need'});if(eff<=0)continue;
-      const wanted=missing/eff;
+
       for(const s of inputSources(c,sub)){if(missing<C.minLot)break;const sb=stock(s.id,sub.key);
-        missing-=transfer(s,c,sub,wanted,'regional_redistribution',[s.id],sb.demand*C.reserveTurns)*eff;}
+        missing-=transfer(s,c,sub,missing/eff,'regional_redistribution',[s.id],sb.demand*C.reserveTurns)*eff;}
       if(c.market>0&&missing>C.minLot)for(const s of cities.filter(s=>s.market>0&&s.id!==c.id)){
         const sb=stock(s.id,sub.key);
-        missing-=transfer(s,c,sub,wanted,'household_consumption',[],sb.demand*C.reserveTurns)*eff;
+        missing-=transfer(s,c,sub,missing/eff,'household_consumption',[],sb.demand*C.reserveTurns)*eff;
         if(missing<C.minLot)break;}
     }
     // Settle this city's substitutes right away so a later city cannot re-export

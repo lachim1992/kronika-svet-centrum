@@ -48,7 +48,8 @@ export interface HousingInput {
 }
 
 export function computeHousingCapacity(input: HousingInput): number {
-  const base = BASE_HOUSING[input.settlement_level] || 400;
+  const level = canonicalTier(input.settlement_level);
+  const base = BASE_HOUSING[level ?? 'HAMLET'];
   const districtCap = input.districts
     .filter(d => d.status === "completed")
     .reduce((s, d) => s + (d.population_capacity || 0), 0);
@@ -589,6 +590,13 @@ export function computeLaborModifiers(labor: {
 export const SETTLEMENT_TIERS = ['HAMLET', 'TOWNSHIP', 'CITY', 'POLIS'] as const;
 export type SettlementTier = typeof SETTLEMENT_TIERS[number];
 
+/** Legacy metropolis shares the top tier with POLIS. Never silently demote unknown tiers. */
+function canonicalTier(value: unknown): SettlementTier | null {
+  const name = String(value || 'HAMLET').trim().toUpperCase();
+  if (name === 'METROPOLIS') return 'POLIS';
+  return SETTLEMENT_TIERS.find(level => level === name) ?? null;
+}
+
 /** A settlement grows into the next tier purely by the population it feeds and houses. */
 export function settlementTierForPopulation(population: unknown): SettlementTier {
   const p = Math.max(0, Number(population) || 0);
@@ -601,10 +609,10 @@ export function settlementTierForPopulation(population: unknown): SettlementTier
 /** Promotion only; a shrinking settlement keeps its earned standing (walls and markets remain). */
 export function promotedSettlementTier(current: unknown, population: unknown): SettlementTier | null {
   const target = settlementTierForPopulation(population);
-  const now = String(current || 'HAMLET').toUpperCase() as SettlementTier;
+  const now = canonicalTier(current);
+  if (!now) return null;
   const currentIndex = SETTLEMENT_TIERS.indexOf(now);
   const targetIndex = SETTLEMENT_TIERS.indexOf(target);
-  if (currentIndex < 0) return target;
   return targetIndex > currentIndex ? target : null;
 }
 

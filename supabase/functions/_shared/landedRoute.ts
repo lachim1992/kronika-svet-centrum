@@ -23,6 +23,11 @@ export function edgeTransportCost(e: RouteEdge, g: RouteGood) {
     n(e.risk) + n(e.toll) + n(e.border) + g.perishability * n(e.cost) + g.transshipment * C.transshipmentCost;
 }
 
+/** Tolls influence route choice but are invoiced separately, outside merchant friction. */
+export function freightCost(path: Pick<RoutePath, 'cost' | 'tolls'>, friction: number) {
+  return Math.max(0, path.cost - path.tolls) * friction;
+}
+
 export function buildRouteGraph<E extends RouteEdge>(edges: E[]) {
   const graph = new Map<string, E[]>();
   for (const e of [...edges].sort((a, b) => a.id.localeCompare(b.id))) {
@@ -33,7 +38,7 @@ export function buildRouteGraph<E extends RouteEdge>(edges: E[]) {
   return graph;
 }
 
-export function shortestTree<E extends RouteEdge>(graph: Map<string, E[]>, from: string, g: RouteGood) {
+export function shortestTree<E extends RouteEdge>(graph: Map<string, E[]>, from: string, g: RouteGood, usable?: (edge: E) => boolean) {
   // Dijkstra with a binary heap. Pop order = (distance, id via localeCompare) exactly as the former
   // sort-the-open-set loop, so trees are identical — only O(E log V) instead of O(V² log V).
   const dist = new Map([[from, 0]]), prev = new Map<string, E>(), done = new Set<string>();
@@ -46,7 +51,7 @@ export function shortestTree<E extends RouteEdge>(graph: Map<string, E[]>, from:
       if (r < heap.length && less(heap[r], heap[m])) m = r; if (m === i) break; [heap[i], heap[m]] = [heap[m], heap[i]]; i = m; } } return top; };
   while (heap.length) {
     const [du, u] = pop(); if (done.has(u) || du !== dist.get(u)) continue; done.add(u);
-    for (const e of graph.get(u) || []) { const d = du + edgeTransportCost(e, g);
+    for (const e of graph.get(u) || []) { if (usable && !usable(e)) continue; const d = du + edgeTransportCost(e, g);
       if (d < (dist.get(e.to) ?? Infinity)) { dist.set(e.to, d); prev.set(e.to, e); push([d, e.to]); } }
   }
   return { dist, prev };
